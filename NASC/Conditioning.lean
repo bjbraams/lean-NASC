@@ -10,6 +10,7 @@ public import TauCeti.Analysis.InnerProductSpace.UnitarilyInvariantSeminorm.Basi
 
 import Mathlib.Analysis.Normed.Module.HahnBanach
 import NASC.Support.Algebra
+import TauCeti.Analysis.Matrix.Eigenvalues.Interlacing
 
 /-!
 # Conditioning and matrix perturbations
@@ -20,7 +21,9 @@ errors of linear systems, the distance to singularity, perturbation of singular 
 Bauer–Fike, least-squares perturbation, pseudospectra and Wedin's bound for leading singular
 subspaces. Gap numbers refer to section 2 of `GAPS.md`. The conditioning proofs use Mathlib's
 converse local Lipschitz estimate for Fréchet derivatives and Hahn–Banach norming
-functionals. Mirsky's inequality is stated with TauCeti's unitarily invariant seminorms.
+functionals. TauCeti's singular-vector bounds give the least-singular-value estimates, and its
+Cauchy interlacing theorem applies to the Gram matrices. Mirsky's inequality is stated with its
+unitarily invariant seminorms.
 
 ## Notation
 
@@ -266,7 +269,62 @@ theorem exists_componentwisePerturbation_iff {m n : Type*} [Fintype n]
       (A + D) *ᵥ y = b + g ∧ (∀ i j, |D i j| ≤ ε * W i j) ∧
         (∀ i, |g i| ≤ ε * f i)) ↔
     ∀ i, |b i - (A *ᵥ y) i| ≤ ε * ((W *ᵥ (fun j ↦ |y j|)) i + f i) := by
-  sorry
+  have hB (i : m) : 0 ≤ (W *ᵥ (fun j ↦ |y j|)) i + f i :=
+    add_nonneg (Finset.sum_nonneg fun j _ ↦ mul_nonneg (hW i j) (abs_nonneg _)) (hf i)
+  constructor
+  · rintro ⟨D, g, heq, hD, hg⟩ i
+    have hi : (A *ᵥ y) i + (D *ᵥ y) i = b i + g i := by
+      simpa only [Matrix.add_mulVec, Pi.add_apply] using congrFun heq i
+    have hsum : |(D *ᵥ y) i| ≤ ε * (W *ᵥ (fun j ↦ |y j|)) i := by
+      simp only [Matrix.mulVec, dotProduct, Finset.mul_sum]
+      refine (Finset.abs_sum_le_sum_abs _ _).trans (Finset.sum_le_sum fun j _ ↦ ?_)
+      rw [abs_mul, ← mul_assoc]
+      exact mul_le_mul_of_nonneg_right (hD i j) (abs_nonneg _)
+    calc
+      |b i - (A *ᵥ y) i| = |(D *ᵥ y) i - g i| := by congr 1; linarith
+      _ ≤ |(D *ᵥ y) i| + |g i| := abs_sub _ _
+      _ ≤ ε * ((W *ᵥ (fun j ↦ |y j|)) i + f i) := by
+        rw [mul_add]
+        exact add_le_add hsum (hg i)
+  · intro h
+    let B i := (W *ᵥ (fun j ↦ |y j|)) i + f i
+    let c i := (b i - (A *ᵥ y) i) / B i
+    have hmul (i : m) : c i * B i = b i - (A *ᵥ y) i := by
+      by_cases hzero : B i = 0
+      · have hi : |b i - (A *ᵥ y) i| ≤ ε * B i := h i
+        rw [hzero, mul_zero, abs_nonpos_iff] at hi
+        rw [hzero, mul_zero, hi]
+      · exact div_mul_cancel₀ _ hzero
+    have hc (i : m) : |c i| ≤ ε := by
+      by_cases hzero : B i = 0
+      · simpa only [c, hzero, div_zero, abs_zero] using hε
+      · dsimp only [c]
+        rw [abs_div, abs_of_nonneg (hB i), div_le_iff₀ (lt_of_le_of_ne (hB i) (Ne.symm hzero))]
+        exact h i
+    let D : Matrix m n ℝ := fun i j ↦ if y j < 0 then -(c i * W i j) else c i * W i j
+    refine ⟨D, fun i ↦ -(c i * f i), ?_, ?_, ?_⟩
+    · ext i
+      simp only [Matrix.add_mulVec, Pi.add_apply]
+      have hD (j : n) : D i j * y j = c i * (W i j * |y j|) := by
+        by_cases hj : y j < 0
+        · simp only [D, ite_eq_left hj, abs_of_neg hj]
+          ring
+        · simp only [D, ite_eq_right hj, abs_of_nonneg (le_of_not_gt hj), mul_assoc]
+      have hsum : (D *ᵥ y) i = c i * (W *ᵥ (fun j ↦ |y j|)) i := by
+        simp only [Matrix.mulVec, dotProduct, Finset.mul_sum, hD]
+      rw [hsum]
+      have hi := hmul i
+      dsimp only [B] at hi
+      rw [mul_add] at hi
+      linarith
+    · intro i j
+      have hbound := mul_le_mul_of_nonneg_right (hc i) (hW i j)
+      by_cases hj : y j < 0
+      · simpa only [D, ite_eq_left hj, abs_neg, abs_mul, abs_of_nonneg (hW i j)] using hbound
+      · simpa only [D, ite_eq_right hj, abs_mul, abs_of_nonneg (hW i j)] using hbound
+    · intro i
+      simpa only [abs_neg, abs_mul, abs_of_nonneg (hf i)] using
+        mul_le_mul_of_nonneg_right (hc i) (hf i)
 
 /-- The componentwise backward error of `y` for `A y = b` relative to nonnegative tolerances
 `W` and `f`, in `ℝ≥0∞`: the infimum of the `ε` for which perturbations with `|D i j| ≤ ε W i j`
@@ -292,7 +350,80 @@ theorem componentwiseBackwardError_eq {m n : Type*} [Fintype n]
     componentwiseBackwardError A W b f y =
       ⨆ i, ENNReal.ofReal |b i - (A *ᵥ y) i| /
         ENNReal.ofReal ((W *ᵥ (fun j ↦ |y j|)) i + f i) := by
-  sorry
+  let B i := (W *ᵥ (fun j ↦ |y j|)) i + f i
+  let R i := |b i - (A *ᵥ y) i|
+  have hB (i : m) : 0 ≤ B i :=
+    add_nonneg (Finset.sum_nonneg fun j _ ↦ mul_nonneg (hW i j) (abs_nonneg _)) (hf i)
+  have hconvert {ε : ℝ≥0∞} (hε : ε ≠ ⊤) {a c : ℝ} (hc : 0 ≤ c) :
+      ENNReal.ofReal a ≤ ε * ENNReal.ofReal c ↔ a ≤ ε.toReal * c := by
+    rw [← ENNReal.ofReal_le_ofReal_iff (mul_nonneg ENNReal.toReal_nonneg hc),
+      ENNReal.ofReal_mul ENNReal.toReal_nonneg, ENNReal.ofReal_toReal hε]
+  have hratio {ε : ℝ≥0∞} (hε : ε ≠ ⊤) (i : m) :
+      ENNReal.ofReal (R i) / ENNReal.ofReal (B i) ≤ ε ↔ R i ≤ ε.toReal * B i := by
+    rw [ENNReal.div_le_iff_le_mul (.inr hε) (.inl ENNReal.ofReal_ne_top), hconvert hε (hB i)]
+  rw [componentwiseBackwardError_def]
+  refine le_antisymm ?_ ?_
+  · let ε := ⨆ i, ENNReal.ofReal (R i) / ENNReal.ofReal (B i)
+    by_cases hε : ε = ⊤
+    · exact le_top.trans hε.ge
+    have hres (i : m) : R i ≤ ε.toReal * B i := (hratio hε i).mp (le_iSup
+      (fun i ↦ ENNReal.ofReal (R i) / ENNReal.ofReal (B i)) i)
+    obtain ⟨D, g, heq, hD, hg⟩ :=
+      (exists_componentwisePerturbation_iff A W b f y ENNReal.toReal_nonneg hW hf).mpr hres
+    exact sInf_le ⟨D, g, heq, fun i j ↦ (hconvert hε (hW i j)).mpr (hD i j),
+      fun i ↦ (hconvert hε (hf i)).mpr (hg i)⟩
+  · refine le_sInf fun ε h ↦ ?_
+    by_cases hε : ε = ⊤
+    · rw [hε]
+      exact le_top
+    obtain ⟨D, g, heq, hD, hg⟩ := h
+    have hres := (exists_componentwisePerturbation_iff A W b f y
+      ENNReal.toReal_nonneg hW hf).mp
+        ⟨D, g, heq, fun i j ↦ (hconvert hε (hW i j)).mp (hD i j),
+          fun i ↦ (hconvert hε (hf i)).mp (hg i)⟩
+    exact iSup_le fun i ↦ (hratio hε i).mpr (hres i)
+
+/-- Every vector is stretched by at least the least singular value of its matrix. -/
+private theorem singularValues_last_mul_norm_le {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
+    (A : Matrix (Fin m) (Fin (n + 1)) 𝕜) (v : EuclideanSpace 𝕜 (Fin (n + 1))) :
+    A.toEuclideanLin.singularValues n * ‖v‖ ≤ ‖A.toEuclideanLin v‖ := by
+  -- The span in TauCeti's estimate is the whole space at the last index.
+  apply A.toEuclideanLin.singularValues_mul_norm_le_norm_apply
+  refine (A.toEuclideanLin.rightSingularBasis.mem_spanIndices_iff).mpr fun i hi ↦ ?_
+  exact (hi (Nat.le_of_lt_succ (by simpa only [finrank_euclideanSpace, Fintype.card_fin]
+    using i.isLt))).elim
+
+/-- The least singular value is attained on a right singular vector of unit norm. -/
+private theorem exists_norm_toEuclideanLin_eq_singularValues_last {𝕜 : Type*} [RCLike 𝕜]
+    {m n : ℕ} (A : Matrix (Fin m) (Fin (n + 1)) 𝕜) :
+    ∃ v : EuclideanSpace 𝕜 (Fin (n + 1)), ‖v‖ = 1 ∧
+      ‖A.toEuclideanLin v‖ = A.toEuclideanLin.singularValues n := by
+  -- TauCeti gives the norm of the image of a right singular vector at each index.
+  let i : Fin (Module.finrank 𝕜 (EuclideanSpace 𝕜 (Fin (n + 1)))) :=
+    ⟨n, by simp [finrank_euclideanSpace]⟩
+  exact ⟨A.toEuclideanLin.rightSingularBasis i, A.toEuclideanLin.rightSingularBasis.norm_eq_one i,
+    A.toEuclideanLin.norm_apply_rightSingularBasis i⟩
+
+/-- A square matrix is singular precisely when its Euclidean map kills a unit vector. -/
+private theorem det_eq_zero_iff_exists_unit_kernel {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
+    (A : Matrix (Fin n) (Fin n) 𝕜) :
+    A.det = 0 ↔ ∃ v : EuclideanSpace 𝕜 (Fin n), ‖v‖ = 1 ∧ A.toEuclideanLin v = 0 := by
+  rw [← Matrix.exists_mulVec_eq_zero_iff]
+  constructor
+  · rintro ⟨x, hx, hAx⟩
+    let v : EuclideanSpace 𝕜 (Fin n) := WithLp.toLp 2 x
+    have hv : v ≠ 0 := fun h ↦ hx (congrArg WithLp.ofLp h)
+    have hAv : A.toEuclideanLin v = 0 := by
+      rw [Matrix.toLpLin_apply, hAx]
+      rfl
+    refine ⟨((‖v‖⁻¹ : ℝ) : 𝕜) • v, ?_, ?_⟩
+    · rw [norm_smul, RCLike.norm_of_nonneg (by positivity : 0 ≤ ‖v‖⁻¹),
+        inv_mul_cancel₀ (norm_ne_zero_iff.mpr hv)]
+    · rw [map_smul, hAv, smul_zero]
+  · rintro ⟨v, hv, hAv⟩
+    refine ⟨WithLp.ofLp v, fun h ↦ ?_, congrArg WithLp.ofLp hAv⟩
+    have hzero : v = 0 := WithLp.ofLp_injective 2 h
+    exact one_ne_zero (hv.symm.trans (by simp [hzero]))
 
 /-- **Gap 2.3.** The Euclidean distance to a singular matrix is the last singular value,
 attained by a rank-one perturbation. -/
@@ -302,7 +433,40 @@ theorem exists_rank_one_isLeast_norm_det_add_eq_zero {𝕜 : Type*} [RCLike 𝕜
       (A + D).det = 0 ∧ ‖D‖ = A.toEuclideanLin.singularValues n ∧
       IsLeast {t : ℝ | ∃ B : Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜,
         (A + B).det = 0 ∧ ‖B‖ = t} ‖D‖ := by
-  sorry
+  let clm := Matrix.toEuclideanCLM (n := Fin (n + 1)) (𝕜 := 𝕜)
+  obtain ⟨v, hv, hAv⟩ := exists_norm_toEuclideanLin_eq_singularValues_last A
+  have hv₀ : v ≠ 0 := fun h ↦ by simp [h] at hv
+  have hAv₀ : A.toEuclideanLin v ≠ 0 :=
+    fun hzero ↦ hA ((det_eq_zero_iff_exists_unit_kernel A).mpr ⟨v, hv, hzero⟩)
+  let L := InnerProductSpace.rankOne 𝕜 (-A.toEuclideanLin v) v
+  let D := clm.symm L
+  have hD : clm D = L := clm.apply_symm_apply _
+  have hDn : ‖D‖ = A.toEuclideanLin.singularValues n := by
+    rw [← Matrix.l2_opNorm_toEuclideanCLM D]
+    exact (congrArg norm hD).trans (by simp only [L, InnerProductSpace.norm_rankOne, norm_neg,
+      hv, mul_one, hAv])
+  have hDv : D.toEuclideanLin v = -(A.toEuclideanLin v) := by
+    have heq : D.toEuclideanLin v = (clm D) v := rfl
+    rw [heq, hD]
+    simp only [L, InnerProductSpace.rankOne_apply, inner_self_eq_norm_sq_to_K, hv, one_pow,
+      RCLike.ofReal_one, one_smul]
+  have hAD : (A + D).det = 0 := (det_eq_zero_iff_exists_unit_kernel _).mpr
+    ⟨v, hv, by rw [map_add, LinearMap.add_apply, hDv, add_neg_cancel]⟩
+  refine ⟨D, ?_, hAD, hDn, ⟨⟨D, hAD, rfl⟩, ?_⟩⟩
+  · let e := EuclideanSpace.basisFun (Fin (n + 1)) 𝕜
+    have hlin : D.toEuclideanLin = L.toLinearMap := congrArg ContinuousLinearMap.toLinearMap hD
+    rw [Matrix.rank_eq_finrank_range_toLin D e.toBasis e.toBasis,
+      ← Matrix.toEuclideanLin_eq_toLin_orthonormal, hlin, ← Module.rank_eq_one_iff_finrank_eq_one,
+      ← LinearMap.rank]
+    exact InnerProductSpace.rank_rankOne (neg_ne_zero.mpr hAv₀) hv₀
+  · rintro _ ⟨B, hB, rfl⟩
+    obtain ⟨w, hw, hABw⟩ := (det_eq_zero_iff_exists_unit_kernel _).mp hB
+    rw [map_add, LinearMap.add_apply, add_eq_zero_iff_eq_neg] at hABw
+    have hle := singularValues_last_mul_norm_le A w
+    rw [hw, mul_one, hABw, norm_neg] at hle
+    rw [hDn]
+    have hBw : ‖B.toEuclideanLin w‖ ≤ ‖B‖ * ‖w‖ := B.l2_opNorm_mulVec w
+    exact hle.trans (by simpa only [hw, mul_one] using hBw)
 
 /-- Rectangular diagonal matrix given a real sequence, with each entry cast to the scalar
 field of the ambient matrix. -/
@@ -326,13 +490,60 @@ theorem seminorm_singularValueDiagonal_sub_le {𝕜 : Type*} [RCLike 𝕜] {m n 
       N (A - B).toEuclideanLin := by
   sorry
 
+/-- The ordered eigenvalues of a Gram matrix are the squared singular values. -/
+private theorem eigenvalues₀_conjTranspose_mul_self {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
+    (A : Matrix (Fin m) (Fin n) 𝕜) (i : Fin (Fintype.card (Fin n))) :
+    (Matrix.isHermitian_conjTranspose_mul_self A).eigenvalues₀ i =
+      A.toEuclideanLin.singularValues i ^ 2 := by
+  let T := A.toEuclideanLin
+  have heq : (Aᴴ * A).toEuclideanLin = LinearMap.adjoint T ∘ₗ T := by
+    simp only [Matrix.toEuclideanLin, Matrix.toLpLin_mul_same, T,
+      Matrix.toEuclideanLin_conjTranspose_eq_adjoint]
+  have hval (S : Module.End 𝕜 (EuclideanSpace 𝕜 (Fin n))) (hs : S.IsSymmetric)
+      (hS : S = LinearMap.adjoint T ∘ₗ T) :
+      hs.eigenvalues finrank_euclideanSpace i = T.singularValues i ^ 2 := by
+    subst S
+    exact (T.sq_singularValues_fin finrank_euclideanSpace i).symm
+  exact hval _ _ heq
+
 /-- **Gap 2.10.** Singular-value interlacing after deletion of one column, in the
 zero-extended indexing of Mathlib. -/
 theorem singularValues_submatrix_interlace {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
     (A : Matrix (Fin m) (Fin (n + 1)) 𝕜) (e : Fin n ↪ Fin (n + 1)) (i : ℕ) :
     A.toEuclideanLin.singularValues (i + 1) ≤ (A.submatrix id e).toEuclideanLin.singularValues i ∧
       (A.submatrix id e).toEuclideanLin.singularValues i ≤ A.toEuclideanLin.singularValues i := by
-  sorry
+  by_cases hi : i < n
+  · let G := Aᴴ * A
+    let B := A.submatrix id e
+    have hG : G.IsHermitian := Matrix.isHermitian_conjTranspose_mul_self A
+    have hGB : G.submatrix e e = Bᴴ * B := by
+      ext j k
+      simp only [G, B, Matrix.submatrix_apply, Matrix.mul_apply, Matrix.conjTranspose_apply, id_eq]
+    have hσ (j : Fin (Fintype.card (Fin n))) :
+        (hG.submatrix e).eigenvalues₀ j = B.toEuclideanLin.singularValues j ^ 2 := by
+      have h (M : Matrix (Fin n) (Fin n) 𝕜) (hM : M.IsHermitian) (he : M = Bᴴ * B) :
+          hM.eigenvalues₀ j = B.toEuclideanLin.singularValues j ^ 2 := by
+        subst M
+        exact eigenvalues₀_conjTranspose_mul_self B j
+      exact h _ _ hGB
+    let j : Fin (Fintype.card (Fin n)) := ⟨i, by simpa only [Fintype.card_fin] using hi⟩
+    -- Apply TauCeti's Cauchy interlacing to the compression of the Gram matrix.
+    have hl := hG.eigenvalues₀_le_eigenvalues₀_submatrix e j
+    have hu := hG.eigenvalues₀_submatrix_le e j
+    simp only [eigenvalues₀_conjTranspose_mul_self, hσ, Fin.val_castLE, Fin.val_cast,
+      Fin.val_addNat, Fintype.card_fin, Nat.add_sub_cancel_left] at hl hu
+    refine ⟨(sq_le_sq₀ (A.toEuclideanLin.singularValues_nonneg _)
+      (B.toEuclideanLin.singularValues_nonneg _)).mp ?_,
+      (sq_le_sq₀ (B.toEuclideanLin.singularValues_nonneg _)
+        (A.toEuclideanLin.singularValues_nonneg _)).mp hu⟩
+    simpa only [j, Fin.val_mk] using hl
+  · have hB := (A.submatrix id e).toEuclideanLin.singularValues_of_finrank_le
+      (i := i) (by simpa only [finrank_euclideanSpace, Fintype.card_fin] using le_of_not_gt hi)
+    have hA := A.toEuclideanLin.singularValues_of_finrank_le (i := i + 1)
+      (by simpa only [finrank_euclideanSpace, Fintype.card_fin] using
+        Nat.succ_le_succ (le_of_not_gt hi))
+    rw [hA, hB]
+    exact ⟨le_rfl, A.toEuclideanLin.singularValues_nonneg _⟩
 
 /-- **Gap 2.11.** Spectra of normal matrices admit a matching controlled in Frobenius
 norm. The input lists enumerate characteristic roots with multiplicity. -/
@@ -462,7 +673,53 @@ theorem mem_pseudospectrum_iff_exists_mem_spectrum_add {n : ℕ}
     (A : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) {ε : ℝ} (z : ℂ) :
     z ∈ pseudospectrum A ε ↔ ∃ E : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ,
       ‖E‖ < ε ∧ z ∈ spectrum ℂ (A + E) := by
-  sorry
+  let clm := Matrix.toEuclideanCLM (n := Fin (n + 1)) (𝕜 := ℂ)
+  have heig (B : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) :
+      z ∈ spectrum ℂ B ↔ ∃ v : EuclideanSpace ℂ (Fin (n + 1)), v ≠ 0 ∧
+        B.toEuclideanLin v = z • v := by
+    rw [← AlgEquiv.spectrum_eq (Matrix.toLpLinAlgEquiv (R := ℂ) 2) B,
+      ← Module.End.hasEigenvalue_iff_mem_spectrum]
+    constructor
+    · intro h
+      obtain ⟨v, hv⟩ := h.exists_hasEigenvector
+      exact ⟨v, hv.2, Module.End.mem_eigenspace_iff.mp hv.1⟩
+    · rintro ⟨v, hv, hB⟩
+      exact Module.End.hasEigenvalue_of_hasEigenvector
+        ⟨Module.End.mem_eigenspace_iff.mpr hB, hv⟩
+  constructor
+  · rintro ⟨v, hv, hres⟩
+    let L := InnerProductSpace.rankOne ℂ (z • v - A.toEuclideanLin v) v
+    let E := clm.symm L
+    have hE : clm E = L := clm.apply_symm_apply _
+    have hEv : clm E v = z • v - A.toEuclideanLin v := by
+      rw [hE]
+      simp only [L, InnerProductSpace.rankOne_apply, inner_self_eq_norm_sq_to_K, hv,
+        RCLike.ofReal_one, one_pow, one_smul]
+    refine ⟨E, ?_, (heig _).mpr ⟨v, ?_, ?_⟩⟩
+    · rwa [← Matrix.l2_opNorm_toEuclideanCLM, hE, InnerProductSpace.norm_rankOne, hv, mul_one]
+    · exact fun hzero ↦ by simp [hzero] at hv
+    · have hAdd : (A + E).toEuclideanLin v =
+          A.toEuclideanLin v + clm E v := by
+        rw [← Matrix.coe_toEuclideanCLM_eq_toEuclideanLin, map_add]
+        rfl
+      rw [hAdd, hEv, add_sub_cancel]
+  · rintro ⟨E, hE, hspec⟩
+    obtain ⟨v, hv, hAv⟩ := (heig _).mp hspec
+    let w := ((‖v‖ : ℂ)⁻¹) • v
+    have hw : ‖w‖ = 1 := by
+      rw [norm_smul, norm_inv, Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg (norm_nonneg _),
+        inv_mul_cancel₀ (norm_ne_zero_iff.mpr hv)]
+    have hAw : clm (A + E) w = z • w := by
+      dsimp only [w]
+      have hAv' : clm (A + E) v = z • v := hAv
+      rw [map_smul, hAv', smul_comm]
+    have hres : z • w - A.toEuclideanLin w = clm E w := by
+      have hA' : clm A w = A.toEuclideanLin w := rfl
+      rw [← hAw, map_add, add_apply, hA', add_sub_cancel_left]
+    refine ⟨w, hw, ?_⟩
+    rw [hres]
+    exact ((clm E).le_opNorm w).trans_lt (by
+      rwa [hw, mul_one, Matrix.l2_opNorm_toEuclideanCLM])
 
 /-- **Gap 2.16.** The residual description of the open pseudospectrum agrees with the
 least-singular-value description. -/
@@ -471,7 +728,20 @@ theorem mem_pseudospectrum_iff_singularValues_lt {n : ℕ}
     z ∈ pseudospectrum A ε ↔
       ((z • (1 : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ)) - A).toEuclideanLin.singularValues n <
         ε := by
-  sorry
+  let B : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ := z • 1 - A
+  have hB (v : EuclideanSpace ℂ (Fin (n + 1))) :
+      B.toEuclideanLin v = z • v - A.toEuclideanLin v := by
+    simp only [B, map_sub, map_smul, LinearMap.sub_apply, LinearMap.smul_apply,
+      Matrix.toEuclideanLin, Matrix.toLpLin_one, LinearMap.id_apply]
+  constructor
+  · rintro ⟨v, hv, hres⟩
+    have hmin := singularValues_last_mul_norm_le B v
+    rw [hv, mul_one, hB] at hmin
+    exact hmin.trans_lt hres
+  · intro h
+    obtain ⟨v, hv, hBv⟩ := exists_norm_toEuclideanLin_eq_singularValues_last B
+    rw [hB] at hBv
+    exact ⟨v, hv, hBv.trans_lt h⟩
 
 /-- **Gap 2.16.** Every connected component of the pseudospectrum contains an eigenvalue. -/
 theorem connectedComponentIn_pseudospectrum_inter_spectrum_nonempty {n : ℕ}
@@ -480,12 +750,58 @@ theorem connectedComponentIn_pseudospectrum_inter_spectrum_nonempty {n : ℕ}
     (connectedComponentIn (pseudospectrum A ε) z ∩ spectrum ℂ A).Nonempty := by
   sorry
 
+/-- For an invertible square matrix, the Euclidean operator norm of the inverse is reciprocal
+to the least singular value. -/
+private theorem norm_inv_eq_inv_singularValues_last {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
+    (B : Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜) (hB : IsUnit B) :
+    ‖B⁻¹‖ = (B.toEuclideanLin.singularValues n)⁻¹ := by
+  let clm := Matrix.toEuclideanCLM (n := Fin (n + 1)) (𝕜 := 𝕜)
+  let s := B.toEuclideanLin.singularValues n
+  have hmul : clm B * clm B⁻¹ = 1 := by
+    rw [← map_mul, Matrix.mul_nonsing_inv _ ((Matrix.isUnit_iff_isUnit_det B).mp hB), map_one]
+  have hinv : clm B⁻¹ * clm B = 1 := by
+    rw [← map_mul, Matrix.nonsing_inv_mul _ ((Matrix.isUnit_iff_isUnit_det B).mp hB), map_one]
+  obtain ⟨v, hv, hBv⟩ := exists_norm_toEuclideanLin_eq_singularValues_last B
+  have heq : clm B⁻¹ (B.toEuclideanLin v) = v :=
+    congrArg (fun L : EuclideanSpace 𝕜 (Fin (n + 1)) →L[𝕜] _ ↦ L v) hinv
+  have hnorm : 1 ≤ ‖B⁻¹‖ * s := by
+    have h := (clm B⁻¹).le_opNorm (B.toEuclideanLin v)
+    rwa [heq, hv, hBv, Matrix.l2_opNorm_toEuclideanCLM] at h
+  have hs : 0 < s := by
+    refine lt_of_le_of_ne (B.toEuclideanLin.singularValues_nonneg n) (Ne.symm fun hzero ↦ ?_)
+    rw [hzero, mul_zero] at hnorm
+    exact (by norm_num : ¬ (1 : ℝ) ≤ 0) hnorm
+  refine le_antisymm ?_ ((inv_eq_one_div s).symm ▸ (div_le_iff₀ hs).mpr hnorm)
+  rw [← Matrix.l2_opNorm_toEuclideanCLM B⁻¹]
+  refine (clm B⁻¹).opNorm_le_bound (inv_nonneg.mpr hs.le) fun w ↦ ?_
+  have heq' : B.toEuclideanLin (clm B⁻¹ w) = w :=
+    congrArg (fun L : EuclideanSpace 𝕜 (Fin (n + 1)) →L[𝕜] _ ↦ L w) hmul
+  rw [inv_mul_eq_div, le_div_iff₀ hs, mul_comm]
+  exact (singularValues_last_mul_norm_le B _).trans_eq (congrArg norm heq')
+
 /-- **Gap 2.16.** The resolvent description has an explicit pole branch at eigenvalues. -/
 theorem mem_pseudospectrum_iff_resolvent {n : ℕ}
     (A : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) {ε : ℝ} (hε : 0 < ε) (z : ℂ) :
     z ∈ pseudospectrum A ε ↔ z ∈ spectrum ℂ A ∨
       ε⁻¹ < ‖(z • (1 : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) - A)⁻¹‖ := by
-  sorry
+  let B : Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ := z • 1 - A
+  by_cases hs : z ∈ spectrum ℂ A
+  · have hmem := (mem_pseudospectrum_iff_exists_mem_spectrum_add A z).mpr
+      ⟨0, by simpa only [norm_zero] using hε, by simpa only [add_zero] using hs⟩
+    exact iff_of_true hmem (.inl hs)
+  · have hB : IsUnit B := by
+      refine not_not.mp ?_
+      simpa only [spectrum.mem_iff, Algebra.algebraMap_eq_smul_one, B] using hs
+    have hσ : 0 < B.toEuclideanLin.singularValues n := by
+      have hinj : Function.Injective B.toEuclideanLin := by
+        intro v w h
+        apply WithLp.ofLp_injective 2
+        have hdet := ((Matrix.isUnit_iff_isUnit_det B).mp hB).ne_zero
+        exact Matrix.mulVec_injective_of_det_ne_zero hdet (congrArg WithLp.ofLp h)
+      exact (B.toEuclideanLin.injective_iff_forall_lt_finrank_singularValues_pos.mp hinj)
+        n (by simp [finrank_euclideanSpace])
+    rw [or_iff_right hs, mem_pseudospectrum_iff_singularValues_lt,
+      norm_inv_eq_inv_singularValues_last B hB, inv_lt_inv₀ hε hσ]
 
 /-- A leading singular frame is an orthonormal collection of paired singular vectors
 corresponding to the first singular values. -/

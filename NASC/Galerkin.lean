@@ -11,7 +11,8 @@ import NASC.Support.LinearAlgebra
 
 Banach inf-sup solvability, Fortin's criterion, quasi-optimality, Strang consistency,
 energy quasi-optimality, Aubin--Nitsche duality, saddle point problems, and coercivity of the
-symmetric interior penalty form. Bilinear forms are bundled into maps to the dual: a form on
+symmetric interior penalty form. The Banach inf-sup proof uses Mathlib's
+quotient norm and Hahn–Banach norming functional. A bilinear form on
 `V × W` is a continuous linear map `A : V →L[ℝ] StrongDual ℝ W`, and `A v w` is its value.
 
 ## Main definitions
@@ -57,7 +58,34 @@ theorem bijective_iff_infSup_of_reflexive [CompleteSpace V]
     (hW : Function.Surjective (NormedSpace.inclusionInDoubleDual ℝ W)) :
     Function.Bijective A ↔
       (∃ α > (0 : ℝ), ∀ v, α * ‖v‖ ≤ ‖A v‖) ∧ (∀ w, (∀ v, A v w = 0) → w = 0) := by
-  sorry
+  constructor
+  · intro hA
+    have h := (ContinuousLinearMap.bijective_iff_dense_range_and_antilipschitz A).mp hA
+    refine ⟨antilipschitzWith_iff_exists_mul_le_norm.mp h.2, ?_⟩
+    intro w hw
+    obtain ⟨f, hf⟩ := exists_dual_vector'' ℝ w
+    obtain ⟨v, rfl⟩ := hA.2 f
+    exact norm_eq_zero.mp (hf.2.symm.trans (hw v))
+  · rintro ⟨hα, hsep⟩
+    obtain ⟨K, hK⟩ := (antilipschitzWith_iff_exists_mul_le_norm (f := A)).mpr hα
+    refine ⟨hK.injective, fun f ↦ ?_⟩
+    by_contra hf
+    let R := A.range
+    have hR : IsClosed (R : Set (StrongDual ℝ W)) := hK.isClosed_range A.uniformContinuous
+    have hfR : f ∉ R := hf
+    have hq : ‖R.mkQL f‖ ≠ 0 := fun h ↦ hfR (by
+      have hm := (QuotientAddGroup.norm_mk_eq_zero_iff_mem_closure
+        (S := R.toAddSubgroup) (m := f)).mp h
+      simpa only [Submodule.coe_toAddSubgroup, hR.closure_eq, SetLike.mem_coe] using hm)
+    obtain ⟨g, hg⟩ := exists_dual_vector'' ℝ (R.mkQL f)
+    obtain ⟨w, hw⟩ := hW (g.comp R.mkQL)
+    have hzero : w = 0 := hsep w fun v ↦ by
+      have hz : R.mkQL (A v) = 0 := by
+        exact (Submodule.Quotient.mk_eq_zero R).mpr ⟨v, rfl⟩
+      rw [← NormedSpace.dual_def, hw, ContinuousLinearMap.comp_apply, hz, map_zero]
+    have hz : g (R.mkQL f) = 0 := by
+      rw [← ContinuousLinearMap.comp_apply, ← hw, hzero, map_zero, zero_apply]
+    exact hq (hg.2.symm.trans hz)
 
 /-- **Gap 18.2.** A Fortin map that preserves the pairing transfers the
 continuous inf-sup lower bound to the discrete trial space. -/
@@ -130,6 +158,22 @@ theorem norm_galerkinError_le_of_infSup (A : V →L[ℝ] StrongDual ℝ W)
   exact (div_le_iff₀ hc).mpr (by
     simpa only [mul_comm ‖u - v‖] using hpoint ⟨v, hv⟩)
 
+/-- If a vector is made orthogonal to a nonzero vector (e) by subtracting its component on
+the line through (e), the product of the two norms is bounded by `‖p‖ * ‖e + p‖`. -/
+theorem norm_sub_inner_div_smul_mul_norm_le {H : Type*}
+    [NormedAddCommGroup H] [InnerProductSpace ℝ H] {e p : H} (he : e ≠ 0) :
+    ‖p - (inner ℝ e p / ‖e‖ ^ 2) • e‖ * ‖e‖ ≤ ‖p‖ * ‖e + p‖ := by
+  set c := inner ℝ e p
+  have hn : ‖e‖ ^ 2 ≠ 0 := pow_ne_zero _ (norm_ne_zero_iff.mpr he)
+  have horth : ‖p - (c / ‖e‖ ^ 2) • e‖ ^ 2 * ‖e‖ ^ 2 = ‖p‖ ^ 2 * ‖e‖ ^ 2 - c ^ 2 := by
+    rw [norm_sub_sq_real, norm_smul, Real.norm_eq_abs, mul_pow, sq_abs, inner_smul_right,
+      real_inner_comm e p]
+    field_simp
+    ring
+  apply (sq_le_sq₀ (by positivity) (by positivity)).mp
+  rw [mul_pow, mul_pow, horth, norm_add_sq_real]
+  nlinarith only [sq_nonneg (‖p‖ ^ 2 + c)]
+
 /-- **Gap 18.3.** The inner-product trial-space improvement of the inf-sup
 quasi-optimality factor (Xu--Zikatanov). Kato's identity `‖1 - P‖ = ‖P‖` for the Galerkin
 projection holds in any inner-product space, so neither completeness nor an orthogonal
@@ -143,7 +187,55 @@ theorem norm_galerkinError_le_of_infSup_hilbert {H : Type*}
     (hstab : ∀ v : X, α * ‖v‖ ≤ ‖(A v.val).comp Y.subtypeL‖)
     (u : H) (uh : X) (horth : ∀ w : Y, A (u - uh.val) w.val = 0) :
     ‖u - uh.val‖ ≤ ‖A‖ / α * bestApproximationError (X : Set H) u := by
-  sorry
+  let e := u - uh.val
+  by_cases he : e = 0
+  · have h : u - uh.val = 0 := he
+    rw [h, norm_zero, bestApproximationError_eq_infDist]
+    exact mul_nonneg (div_nonneg A.opNorm_nonneg hα.le) Metric.infDist_nonneg
+  obtain ⟨x, hx, hx₀⟩ := (Submodule.ne_bot_iff X).mp hn
+  have hxpos : 0 < ‖(⟨x, hx⟩ : X)‖ := norm_pos_iff.mpr (fun h ↦ hx₀ (congrArg Subtype.val h))
+  have hA : α ≤ ‖A‖ :=
+    le_of_mul_le_mul_right
+      ((hstab ⟨x, hx⟩).trans (norm_bilinear_restrict_le A x Y)) hxpos
+  have hc : 0 < ‖A‖ / α := div_pos (hα.trans_le hA) hα
+  have hpoint (v : X) : ‖u - uh.val‖ ≤ (‖A‖ / α) * ‖u - v.val‖ := by
+    let p := uh - v
+    by_cases hp : p = 0
+    · have hv : uh = v := sub_eq_zero.mp hp
+      rw [hv]
+      exact le_mul_of_one_le_left (norm_nonneg _) ((one_le_div hα).mpr hA)
+    let c := inner ℝ e p.val / ‖e‖ ^ 2
+    let w := p.val - c • e
+    have hpair : (A w).comp Y.subtypeL = (A p.val).comp Y.subtypeL := by
+      ext y
+      have hy : A e y.val = 0 := horth y
+      simp only [w, map_sub, map_smul, ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply,
+        sub_apply, smul_apply, hy, smul_zero, sub_zero]
+    have hpw : α * ‖p‖ ≤ ‖A‖ * ‖w‖ := by
+      have hp' := hstab p
+      rw [← hpair] at hp'
+      exact hp'.trans (norm_bilinear_restrict_le A w Y)
+    have hgeom : ‖w‖ * ‖e‖ ≤ ‖p‖ * ‖u - v.val‖ := by
+      have hadd : e + p.val = u - v.val := by
+        simp only [e, p, Submodule.coe_sub]
+        abel
+      simpa only [w, c, hadd, Submodule.norm_coe] using
+        norm_sub_inner_div_smul_mul_norm_le (p := p.val) he
+    have hmul : (α * ‖e‖) * ‖p‖ ≤ (‖A‖ * ‖u - v.val‖) * ‖p‖ := calc
+      _ = (α * ‖p‖) * ‖e‖ := by ring
+      _ ≤ (‖A‖ * ‖w‖) * ‖e‖ := mul_le_mul_of_nonneg_right hpw (norm_nonneg _)
+      _ = ‖A‖ * (‖w‖ * ‖e‖) := mul_assoc _ _ _
+      _ ≤ ‖A‖ * (‖p‖ * ‖u - v.val‖) := mul_le_mul_of_nonneg_left hgeom A.opNorm_nonneg
+      _ = _ := by ring
+    have hb := le_of_mul_le_mul_right hmul (norm_pos_iff.mpr hp)
+    rw [div_mul_eq_mul_div, le_div_iff₀ hα]
+    simpa only [mul_comm α] using hb
+  rw [bestApproximationError_def, mul_comm (‖A‖ / α)]
+  apply (div_le_iff₀ hc).mp
+  refine le_csInf ⟨‖u - 0‖, ⟨0, X.zero_mem, rfl⟩⟩ ?_
+  rintro _ ⟨v, hv, rfl⟩
+  exact (div_le_iff₀ hc).mpr (by
+    simpa only [mul_comm ‖u - v‖] using hpoint ⟨v, hv⟩)
 
 /-- **Gap 18.4.** An inconsistent discrete form is controlled by the
 approximation error and the dual norm of its consistency defect. -/

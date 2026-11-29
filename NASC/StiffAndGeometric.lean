@@ -4,13 +4,16 @@ public import NASC.InitialValueProblems
 public import Mathlib.Analysis.Normed.Algebra.Exponential
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
+import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import Mathlib.LinearAlgebra.Matrix.SchurComplement
+import NASC.Support.LinearAlgebra
 
 /-!
 # Stiff problems and geometric integration
 
 Runge--Kutta and multistep stability, regular differential-algebraic pencils, exponential
-Euler, quadratic invariants, modified equations and splitting. See section 15.
+Euler, quadratic invariants, modified equations and splitting. See section 15. The
+B-stability proof uses Mathlib's square root of a positive semidefinite matrix.
 
 ## Main definitions
 
@@ -124,6 +127,43 @@ theorem multistep_order_le_two_of_isMultistepAStable {k p : ℕ}
     (hp : MultistepHasOrder a b p) : p ≤ 2 := by
   sorry
 
+/-- The change in squared separation of two Runge–Kutta updates has a stage contribution and
+a quadratic term with the algebraic stability coefficients. -/
+private theorem RungeKuttaTableau.sq_norm_step_balance {s : ℕ} (T : RungeKuttaTableau s)
+    {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℝ H]
+    (d : H) (h : ℝ) (hh : 0 ≤ h) (k Z : Fin s → H)
+    (hZ : ∀ i, Z i = d + h • ∑ j, T.A i j • k j) :
+    let B := ∑ i, T.b i • k i
+    let M := Matrix.of (fun i j ↦ T.b i * T.A i j + T.b j * T.A j i - T.b i * T.b j)
+    ‖d + h • B‖ ^ 2 = ‖d‖ ^ 2 + 2 * h * (∑ i, T.b i * inner ℝ (k i) (Z i)) -
+      h ^ 2 * (∑ i, ∑ j, M i j * inner ℝ (k i) (k j)) := by
+  intro B M
+  let P := fun i j ↦ inner ℝ (k i) (k j)
+  have hprod : ∑ i, T.b i * inner ℝ (k i) (Z i) =
+      inner ℝ d B + h * ∑ i, ∑ j, T.b i * T.A i j * P i j := by
+    simp only [hZ, inner_add_right, real_inner_smul_right, inner_sum, mul_add,
+      Finset.sum_add_distrib, B, Finset.mul_sum]
+    congr 1
+    · exact Finset.sum_congr rfl fun i _ ↦ congrArg (T.b i * ·) (real_inner_comm d (k i))
+    · exact Finset.sum_congr rfl fun i _ ↦ Finset.sum_congr rfl fun j _ ↦ by dsimp only [P]; ring
+  have hBB : inner ℝ B B = ∑ i, ∑ j, T.b i * T.b j * P i j := by
+    simp only [B, sum_inner, inner_sum, real_inner_smul_left, real_inner_smul_right]
+    exact Finset.sum_congr rfl fun i _ ↦ Finset.sum_congr rfl fun j _ ↦ by
+      dsimp only [P]
+      rw [real_inner_comm (k i) (k j)]
+      ring
+  have hswap : (∑ i, ∑ j, T.b j * T.A j i * P i j) = ∑ i, ∑ j, T.b i * T.A i j * P i j := by
+    rw [Finset.sum_comm]
+    exact Finset.sum_congr rfl fun i _ ↦ Finset.sum_congr rfl fun j _ ↦
+      congrArg (T.b i * T.A i j * ·) (real_inner_comm (k i) (k j))
+  have hM : (∑ i, ∑ j, M i j * P i j) = (2 * ∑ i, ∑ j, T.b i * T.A i j * P i j) - inner ℝ B B := by
+    simp only [M, Matrix.of_apply, sub_mul, add_mul, Finset.sum_sub_distrib,
+      Finset.sum_add_distrib, hswap, hBB, two_mul]
+  rw [norm_add_sq_real, norm_smul, Real.norm_eq_abs, abs_of_nonneg hh, real_inner_smul_right, hprod]
+  have hBnorm : ‖B‖ ^ 2 = inner ℝ B B := (real_inner_self_eq_norm_sq B).symm
+  rw [mul_pow, hBnorm, hM]
+  ring
+
 /-- **Gap 15.7.** Nonnegative weights and the positive semidefinite
 algebraic stability matrix imply contractivity for any pair of stages. -/
 theorem RungeKuttaTableau.norm_update_sub_le_of_algebraicStability {s : ℕ}
@@ -135,7 +175,32 @@ theorem RungeKuttaTableau.norm_update_sub_le_of_algebraicStability {s : ℕ}
     (t : ℝ) {h : ℝ} (hh : 0 ≤ h) (x y : H) (X Y : Fin s → H)
     (hX : T.IsStageSolution f t h x X) (hY : T.IsStageSolution f t h y Y) :
     ‖T.update f t h x X - T.update f t h y Y‖ ≤ ‖x - y‖ := by
-  sorry
+  let d := x - y
+  let F := fun i ↦ f (t + T.c i * h) (X i)
+  let G := fun i ↦ f (t + T.c i * h) (Y i)
+  let k := fun i ↦ F i - G i
+  let Z := fun i ↦ X i - Y i
+  let M := Matrix.of (fun i j ↦ T.b i * T.A i j + T.b j * T.A j i - T.b i * T.b j)
+  have hdiff (w : Fin s → ℝ) :
+      (x + h • ∑ j, w j • F j) - (y + h • ∑ j, w j • G j) = d + h • ∑ j, w j • k j := by
+    simp only [d, k, smul_sub, Finset.sum_sub_distrib]
+    abel
+  have hZ (i : Fin s) : Z i = d + h • ∑ j, T.A i j • k j := by
+    have hx := (T.isStageSolution_iff f t h x X).mp hX i
+    have hy := (T.isStageSolution_iff f t h y Y).mp hY i
+    exact (congrArg₂ (· - ·) hx hy).trans (hdiff (T.A i))
+  have hu : T.update f t h x X - T.update f t h y Y = d + h • ∑ i, T.b i • k i := by
+    simpa only [RungeKuttaTableau.update_def] using hdiff T.b
+  have hD : ∑ i, T.b i * inner ℝ (k i) (Z i) ≤ 0 := Finset.sum_nonpos fun i _ ↦
+    mul_nonpos_of_nonneg_of_nonpos (hb i) (hdis (t + T.c i * h) (X i) (Y i))
+  have hS : 0 ≤ ∑ i, ∑ j, M i j * inner ℝ (k i) (k j) :=
+    sum_mul_real_inner_nonneg_of_posSemidef hM k
+  rw [hu]
+  apply (sq_le_sq₀ (norm_nonneg _) (norm_nonneg _)).mp
+  rw [T.sq_norm_step_balance d h hh k Z hZ]
+  have hD' := mul_nonpos_of_nonneg_of_nonpos (mul_nonneg two_pos.le hh) hD
+  have hS' := mul_nonneg (sq_nonneg h) hS
+  linarith only [hD', hS']
 
 /-- **Gap 15.9.** A regular pencil has a Weierstrass decomposition
 with an ordinary differential block and a nilpotent algebraic block. -/
@@ -148,6 +213,54 @@ theorem exists_weierstrassDecomposition {K : Type*} [Field K] {n : ℕ}
       P * A.submatrix e e * Q = Matrix.fromBlocks C 0 0 1 ∧
       P * B.submatrix e e * Q = Matrix.fromBlocks 1 0 0 N := by
   sorry
+
+/-- Applying a strongly continuous contraction family to a continuous path gives a continuous
+integrand for exponential Euler on the step interval. -/
+private theorem exponentialEuler_integrand_continuousOn {E : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] (S : ℝ → E →L[ℝ] E)
+    (hS : ∀ t ≥ 0, ‖S t‖ ≤ 1) (hcont : ∀ x, Continuous fun t ↦ S t x)
+    (F : ℝ → E) (hF : Continuous F) (h : ℝ) :
+    ContinuousOn (fun t ↦ S (h - t) (F t)) (Icc 0 h) := by
+  intro t _
+  have hfixed : Tendsto (fun s ↦ S (h - s) (F t)) (𝓝[Icc 0 h] t) (𝓝 (S (h - t) (F t))) :=
+    ((hcont (F t)).comp (continuous_const.sub continuous_id)).continuousWithinAt
+  have hpath : Tendsto (fun s ↦ ‖F s - F t‖) (𝓝[Icc 0 h] t) (𝓝 0) := by
+    have hf := hF.continuousWithinAt (x := t) (s := Icc 0 h)
+    have hc : Tendsto (fun _ : ℝ ↦ F t) (𝓝[Icc 0 h] t) (𝓝 (F t)) := tendsto_const_nhds
+    simpa only [sub_self, norm_zero] using (hf.tendsto.sub hc).norm
+  have hdiff : Tendsto (fun s ↦ S (h - s) (F s) - S (h - s) (F t))
+      (𝓝[Icc 0 h] t) (𝓝 0) := by
+    refine squeeze_zero_norm' ?_ hpath
+    filter_upwards [self_mem_nhdsWithin] with s hs
+    rw [← map_sub]
+    exact ((S _).le_opNorm _).trans
+      (mul_le_of_le_one_left (norm_nonneg _) (hS _ (sub_nonneg.mpr hs.2)))
+  rw [ContinuousWithinAt]
+  simpa only [sub_add_cancel, zero_add] using hdiff.add hfixed
+
+/-- The integral part of an exponential Euler defect preserves the integral of the pointwise
+forcing bound under a contraction. -/
+private theorem norm_exponentialEuler_integral_sub_le {E : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] (S : ℝ → E →L[ℝ] E)
+    (hS : ∀ t ≥ 0, ‖S t‖ ≤ 1) (F : ℝ → E) (G : E) {h M C : ℝ} (hh : 0 ≤ h)
+    (hFG : ∀ t ∈ Ioc 0 h, ‖F t - G‖ ≤ M * t + C) :
+    ‖∫ t in (0 : ℝ)..h, S (h - t) (F t) - S (h - t) G‖ ≤ M * (h ^ 2 / 2) + h * C := by
+  have hlin : IntervalIntegrable (fun t : ℝ ↦ M * t) MeasureTheory.volume 0 h :=
+    (continuous_const.mul continuous_id).intervalIntegrable _ _
+  have hc : IntervalIntegrable (fun _ : ℝ ↦ C) MeasureTheory.volume 0 h :=
+    continuous_const.intervalIntegrable _ _
+  have h := intervalIntegral.norm_integral_le_of_norm_le hh
+    (f := fun t ↦ S (h - t) (F t) - S (h - t) G) ?_ (hlin.add hc)
+  · rw [intervalIntegral.integral_add hlin hc,
+      intervalIntegral.integral_const_mul M (fun x : ℝ ↦ x), integral_id,
+      intervalIntegral.integral_const, zero_pow (by decide : 2 ≠ 0), sub_zero, sub_zero,
+      smul_eq_mul] at h
+    exact h
+  · exact Eventually.of_forall fun t ht ↦ calc
+      ‖S (h - t) (F t) - S (h - t) G‖ = ‖S (h - t) (F t - G)‖ := by rw [map_sub]
+      _ ≤ ‖F t - G‖ := ((S _).le_opNorm _).trans
+        (mul_le_of_le_one_left (norm_nonneg _) (hS _ (sub_nonneg.mpr ht.2)))
+      _ ≤ _ := hFG t ht
 
 /-- **Gap 15.11.** The exponential Euler method has first-order global error
 for a contraction semigroup and time-Lipschitz forcing along the exact solution. -/
@@ -165,7 +278,53 @@ theorem exponentialEuler_error_le {E : Type*}
     (hnum : ∀ n : ℕ, v (n + 1) = S h (v n) + ∫ t in (0 : ℝ)..h, S (h - t) (g (n * h) (v n)))
     (n : ℕ) :
     ‖u (n * h) - v n‖ ≤ M * h / (2 * L) * (Real.exp (L * n * h) - 1) := by
-  sorry
+  let e (n : ℕ) := ‖u (n * h) - v n‖
+  let B := M * h / (2 * L)
+  have hB : 0 ≤ B := div_nonneg (mul_nonneg hM hh.le) (by positivity)
+  have hrec (n : ℕ) : e (n + 1) ≤ (1 + L * h) * e n + L * h * B := by
+    let F := fun t ↦ g (n * h + t) (u (n * h + t))
+    let G := g (n * h) (v n)
+    let A := fun t ↦ S (h - t) (F t)
+    let D := fun t ↦ S (h - t) G
+    have hFcont : Continuous F := by
+      apply (LipschitzWith.of_dist_le_mul (K := Real.toNNReal M) ?_).continuous
+      intro s t
+      rw [Real.coe_toNNReal _ hM, dist_eq_norm, dist_eq_norm, Real.norm_eq_abs]
+      simpa only [F, add_sub_add_left_eq_sub] using hF (n * h + s) (n * h + t)
+    have hAi : IntervalIntegrable A MeasureTheory.volume 0 h := by
+      apply ContinuousOn.intervalIntegrable
+      rw [uIcc_of_le hh.le]
+      exact exponentialEuler_integrand_continuousOn S hS hcont F hFcont h
+    have hDi : IntervalIntegrable D MeasureTheory.volume 0 h :=
+      ((hcont G).comp (continuous_const.sub continuous_id)).intervalIntegrable _ _
+    have hnorm : ‖∫ t in (0 : ℝ)..h, A t - D t‖ ≤ M * (h ^ 2 / 2) + h * (L * e n) := by
+      apply norm_exponentialEuler_integral_sub_le S hS F G hh.le
+      intro t ht
+      have hft := hF (n * h + t) (n * h)
+      rw [add_sub_cancel_left, abs_of_nonneg ht.1.le] at hft
+      have htriangle := dist_triangle (F t) (g (n * h) (u (n * h))) G
+      simp only [dist_eq_norm] at htriangle
+      exact htriangle.trans (add_le_add hft (hg _ _ _))
+    have heq : u ((n + 1 : ℕ) * h) - v (n + 1) =
+        S h (u (n * h) - v n) + ∫ t in (0 : ℝ)..h, A t - D t := by
+      rw [hex n, hnum n, intervalIntegral.integral_sub hAi hDi, map_sub]
+      dsimp only [A, D, F, G]
+      abel
+    calc
+      e (n + 1) ≤ ‖S h (u (n * h) - v n)‖ + ‖∫ t in (0 : ℝ)..h, A t - D t‖ := by
+        dsimp only [e]
+        rw [heq]
+        exact norm_add_le _ _
+      _ ≤ e n + (M * (h ^ 2 / 2) + h * (L * e n)) :=
+        add_le_add (((S h).le_opNorm _).trans
+          (mul_le_of_le_one_left (norm_nonneg _) (hS h hh.le))) hnorm
+      _ = _ := by dsimp only [B]; field_simp; ring
+  induction n with
+  | zero => simp only [Nat.cast_zero, zero_mul, hstart, sub_self, norm_zero, mul_zero,
+      Real.exp_zero, le_refl]
+  | succ n ih =>
+      exact step_error_le_exponential hB (mul_nonneg hL.le hh.le) ih (hrec n)
+        (by push_cast; ring)
 
 /-- **Gap 15.13.** The symplectic coefficient identities preserve every
 quadratic first integral. -/

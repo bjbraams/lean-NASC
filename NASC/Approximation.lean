@@ -4,6 +4,7 @@ public import Mathlib.LinearAlgebra.Lagrange
 public import Mathlib.Analysis.Calculus.IteratedDeriv.Lemmas
 public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
 
+import Mathlib.RingTheory.PowerSeries.Trunc
 import NASC.Support.Analysis
 
 /-!
@@ -305,12 +306,84 @@ theorem isPadePair_iff {K : Type*} [Field K] {c : ℕ → K} {m n : ℕ} {p q : 
   unfold IsPadePair
   exact Iff.rfl
 
+/-- A Padé pair specifies the truncation of the product with the formal series. -/
+private theorem IsPadePair.trunc_eq {K : Type*} [Field K] {c : ℕ → K} {m n : ℕ}
+    {p q : K[X]} (h : IsPadePair c m n p q) :
+    PowerSeries.trunc (m + n + 1) ((q : PowerSeries K) * PowerSeries.mk c) = p := by
+  ext k
+  rw [PowerSeries.coeff_trunc]
+  split_ifs with hk
+  · rw [h.2.2.2 k (by omega), PowerSeries.coeff_mul,
+      Finset.Nat.sum_antidiagonal_eq_sum_range_succ_mk]
+    simp only [Polynomial.coeff_coe, PowerSeries.coeff_mk]
+  · exact (Polynomial.coeff_eq_zero_of_natDegree_lt (by have := h.1; omega)).symm
+
+/-- The homogeneous equations on the high coefficients of a Padé product
+have a nonzero solution because there is one more denominator coefficient than equation. -/
+private theorem exists_pade_denominator {K : Type*} [Field K] (c : ℕ → K) (m n : ℕ) :
+    ∃ q : K[X], q.natDegree ≤ n ∧ q ≠ 0 ∧ ∀ k, m < k → k ≤ m + n →
+      PowerSeries.coeff k ((q : PowerSeries K) * PowerSeries.mk c) = 0 := by
+  let f : degreeLT K (n + 1) →ₗ[K] Fin n → K :=
+    LinearMap.pi fun i ↦
+      { toFun q := PowerSeries.coeff (m + 1 + i.val) ((q.val : PowerSeries K) * PowerSeries.mk c)
+        map_add' q r := by simp [add_mul]
+        map_smul' a q := by simp }
+  have hker : LinearMap.ker f ≠ ⊥ := by
+    rw [ne_eq, LinearMap.ker_eq_bot]
+    intro hinj
+    have hd := LinearMap.finrank_le_finrank_of_injective hinj
+    rw [(Polynomial.degreeLTEquiv K (n + 1)).finrank_eq, Module.finrank_fin_fun,
+      Module.finrank_fin_fun] at hd
+    omega
+  obtain ⟨⟨q, hq⟩, hf, hne⟩ := (Submodule.ne_bot_iff _).mp hker
+  have hq' : q ≠ 0 := fun h ↦ hne (Subtype.ext h)
+  refine ⟨q, ?_, hq', fun k hk hkn ↦ ?_⟩
+  · rwa [Polynomial.mem_degreeLT, ← Polynomial.natDegree_lt_iff_degree_lt hq',
+      Nat.lt_succ_iff] at hq
+  · let i : Fin n := ⟨k - (m + 1), by omega⟩
+    have hi : m + 1 + i.val = k := by dsimp only [i]; omega
+    have hfi := congrFun (LinearMap.mem_ker.mp hf) i
+    simpa only [f, LinearMap.pi_apply, LinearMap.coe_mk, AddHom.coe_mk, Pi.zero_apply, hi] using hfi
+
 /-- **Gap 10.14.** Formal Padé pairs exist, and their rational functions agree by
 cross-multiplication. -/
 theorem exists_padePair_and_eq_cross {K : Type*} [Field K] (c : ℕ → K) (m n : ℕ) :
     ∃ p q : K[X], IsPadePair c m n p q ∧
       ∀ P Q : K[X], IsPadePair c m n P Q → p * Q = P * q := by
-  sorry
+  obtain ⟨q, hqdeg, hq, hhigh⟩ := exists_pade_denominator c m n
+  let S := PowerSeries.mk c
+  let T := PowerSeries.trunc (m + n + 1) (R := K)
+  let p := PowerSeries.trunc (m + 1) ((q : PowerSeries K) * S)
+  have hp : IsPadePair c m n p q := by
+    refine ⟨Nat.le_of_lt_succ (PowerSeries.natDegree_trunc_lt _ _), hqdeg, hq, fun k hk ↦ ?_⟩
+    have hc : PowerSeries.coeff k ((q : PowerSeries K) * S) =
+        ∑ j ∈ Finset.range (k + 1), q.coeff j * c (k - j) := by
+      rw [PowerSeries.coeff_mul, Finset.Nat.sum_antidiagonal_eq_sum_range_succ_mk]
+      simp only [Polynomial.coeff_coe, S, PowerSeries.coeff_mk]
+    rw [PowerSeries.coeff_trunc, ← hc]
+    split_ifs with h
+    · rfl
+    · exact (hhigh k (by omega) hk).symm
+  refine ⟨p, q, hp, fun P Q hP ↦ ?_⟩
+  have hL : T (↑(p * Q) : PowerSeries K) = p * Q :=
+    PowerSeries.trunc_coe_eq_self
+      ((natDegree_mul_le.trans (add_le_add hp.1 hP.2.1)).trans_lt (Nat.lt_succ_self _))
+  have hR : T (↑(P * q) : PowerSeries K) = P * q :=
+    PowerSeries.trunc_coe_eq_self
+      ((natDegree_mul_le.trans (add_le_add hP.1 hp.2.1)).trans_lt (Nat.lt_succ_self _))
+  calc
+    p * Q = T ((p : PowerSeries K) * (Q : PowerSeries K)) := by
+      simpa only [Polynomial.coe_mul] using hL.symm
+    _ = T (((q : PowerSeries K) * S) * (Q : PowerSeries K)) := by
+      rw [← hp.trunc_eq]
+      exact PowerSeries.trunc_trunc_mul _ _
+    _ = T (((Q : PowerSeries K) * S) * (q : PowerSeries K)) := by
+      rw [mul_right_comm (q : PowerSeries K), mul_comm (q : PowerSeries K) (Q : PowerSeries K),
+        mul_right_comm (Q : PowerSeries K)]
+    _ = T ((P : PowerSeries K) * (q : PowerSeries K)) := by
+      rw [← hP.trunc_eq]
+      exact (PowerSeries.trunc_trunc_mul _ _).symm
+    _ = P * q := by simpa only [Polynomial.coe_mul] using hR
 
 /-- **Gap 10.15.** De Montessus convergence of the fixed-denominator-degree row.
 The polynomial of actual poles is given explicitly and has no cancellation. -/

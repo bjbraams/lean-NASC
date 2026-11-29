@@ -85,7 +85,48 @@ theorem nullSpaceProperty_iff_basisPursuit_unique [RCLike 𝕜] [Fintype ι] [De
     HasNullSpaceProperty A s ↔
       ∀ x, IsSparse s x → ∀ z, A *ᵥ z = A *ᵥ x → z ≠ x →
         restrictedL1 Finset.univ x < restrictedL1 Finset.univ z := by
-  sorry
+  have hsplit (S : Finset ι) (v : ι → 𝕜) :
+      restrictedL1 S v + restrictedL1 Sᶜ v = restrictedL1 Finset.univ v :=
+    S.sum_add_sum_compl (fun i ↦ ‖v i‖)
+  constructor
+  · intro h x ⟨S, hS, hx⟩ z hz hne
+    have hker : A *ᵥ (z - x) = 0 := by rw [Matrix.mulVec_sub, hz, sub_self]
+    have hlt := h (z - x) (sub_ne_zero.mpr hne) hker S hS
+    have hsum : restrictedL1 S x ≤ restrictedL1 S z + restrictedL1 S (z - x) := by
+      rw [restrictedL1_def, restrictedL1_def S z, restrictedL1_def S (z - x),
+        ← Finset.sum_add_distrib]
+      refine Finset.sum_le_sum fun i _ ↦ ?_
+      rw [Pi.sub_apply, norm_sub_rev (z i) (x i)]
+      exact norm_le_insert' _ _
+    have hxzero : restrictedL1 Sᶜ x = 0 := by
+      refine Finset.sum_eq_zero fun i hi ↦ ?_
+      rw [hx i (Finset.mem_compl.mp hi), norm_zero]
+    have hzcomp : restrictedL1 Sᶜ (z - x) = restrictedL1 Sᶜ z := by
+      refine Finset.sum_congr rfl fun i hi ↦ ?_
+      rw [Pi.sub_apply, hx i (Finset.mem_compl.mp hi), sub_zero]
+    rw [← hsplit S x, ← hsplit S z, hxzero, add_zero]
+    linarith only [hsum, hlt, hzcomp]
+  · intro h v hv hvA S hS
+    let x : ι → 𝕜 := fun i ↦ if i ∈ S then -v i else 0
+    let z := x + v
+    have hx : IsSparse s x := ⟨S, hS, fun i hi ↦ ite_eq_right hi⟩
+    have hz : A *ᵥ z = A *ᵥ x := by
+      dsimp only [z]
+      rw [Matrix.mulVec_add, hvA, add_zero]
+    have hne : z ≠ x := fun he ↦ hv (add_right_inj x |>.mp (he.trans (add_zero x).symm))
+    have hxS : restrictedL1 S x = restrictedL1 S v := by
+      exact Finset.sum_congr rfl fun i hi ↦ by simp only [x, ite_eq_left hi, norm_neg]
+    have hxC : restrictedL1 Sᶜ x = 0 := by
+      exact Finset.sum_eq_zero fun i hi ↦ by simp only [x, ite_eq_right (Finset.mem_compl.mp hi),
+        norm_zero]
+    have hzS : restrictedL1 S z = 0 := by
+      exact Finset.sum_eq_zero fun i hi ↦ by
+        simp only [z, x, Pi.add_apply, ite_eq_left hi, neg_add_cancel, norm_zero]
+    have hzC : restrictedL1 Sᶜ z = restrictedL1 Sᶜ v := by
+      exact Finset.sum_congr rfl fun i hi ↦ by
+        simp only [z, x, Pi.add_apply, ite_eq_right (Finset.mem_compl.mp hi), zero_add]
+    simpa only [← hsplit S x, ← hsplit S z, hxS, hxC, hzS, hzC, add_zero, zero_add] using
+      h x hx z hz hne
 
 /-- The robust Euclidean null space property with constants $\rho,\tau$. -/
 def HasRobustNullSpaceProperty [RCLike 𝕜] [Fintype ι] [DecidableEq ι] [Fintype κ]

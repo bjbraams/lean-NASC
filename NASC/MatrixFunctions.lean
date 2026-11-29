@@ -5,7 +5,9 @@ public import Mathlib.MeasureTheory.Integral.CircleIntegral
 public import Mathlib.FieldTheory.IsAlgClosed.Basic
 
 import Mathlib.Algebra.Polynomial.Taylor
+import Mathlib.Analysis.Complex.CauchyIntegral
 import Mathlib.LinearAlgebra.Matrix.Bilinear
+import TauCeti.LinearAlgebra.HermiteInterpolation
 
 /-!
 # Matrix functions and matrix equations
@@ -13,6 +15,7 @@ import Mathlib.LinearAlgebra.Matrix.Bilinear
 Hermite interpolation on Jordan blocks, contour and power-series calculus, and Sylvester
 and Lyapunov equations. See gaps 6.1–6.7.
 The Jordan block proofs use Mathlib's polynomial Taylor and Hasse derivative identities.
+The Hermite interpolant uses TauCeti's ordinary-derivative jet bijection.
 
 ## Main definitions
 
@@ -162,7 +165,17 @@ theorem existsUnique_polynomial_iteratedDerivative {K : Type*} [Field K] [CharZe
     (jet : ∀ i, Fin (m i) → K) :
     ∃! p : K[X], p.degree < (∑ i, m i : ℕ) ∧
       ∀ i j, (Polynomial.derivative^[j.val] p).eval (z i) = jet i j := by
-  sorry
+  -- TauCeti's bijectivity theorem includes zero multiplicities.
+  have hb := Polynomial.eval_iterate_derivative_bijective_iff_of_charZero
+    (a := z) (m := m) |>.mpr (fun i j hij _ _ ↦ fun h ↦ hij (hz h))
+  obtain ⟨p, hp⟩ := hb.surjective jet
+  refine ⟨p, ⟨?_, fun i j ↦ congrFun (congrFun hp i) j⟩, ?_⟩
+  · exact Polynomial.mem_degreeLT.mp p.property
+  · intro q ⟨hq, hqjet⟩
+    have heq : (⟨q, Polynomial.mem_degreeLT.mpr hq⟩ :
+        Polynomial.degreeLT K (∑ i, m i)) = p :=
+      hb.injective ((funext fun i ↦ funext (hqjet i)).trans hp.symm)
+    exact congrArg Subtype.val heq
 
 /-- Holomorphic functional calculus by the positively oriented circle that encloses the
 spectrum. The use theorems require the radius and spectral containment explicitly. -/
@@ -227,6 +240,50 @@ theorem summable_smul_pow_jordanBlock_iff {n : ℕ} (a : ℕ → ℂ) (z : ℂ) 
     · simp only [Matrix.smul_apply, pow_jordanBlock_apply, ite_eq_right hij, smul_zero]
       exact summable_zero
 
+/-- The resolvent of a Jordan block is a finite geometric series in its nilpotent part. -/
+private theorem inv_smul_one_sub_jordanBlock {n : ℕ} {w z : ℂ} (hw : w ≠ z) :
+    (w • (1 : Matrix (Fin n) (Fin n) ℂ) - jordanBlock n z)⁻¹ =
+      (w - z)⁻¹ • ∑ k ∈ Finset.range n, ((w - z)⁻¹ • jordanBlock n (0 : ℂ)) ^ k := by
+  let N := jordanBlock n (0 : ℂ)
+  let T := (w - z)⁻¹ • N
+  have hp : N ^ n = 0 := by
+    ext i j
+    have h : j.val ≠ i.val + n := by omega
+    simp only [N, pow_jordanBlock_zero_apply, h, ite_false, Matrix.zero_apply]
+  have ht : T ^ n = 0 := by simp only [T, smul_pow, hp, smul_zero]
+  have hJ : jordanBlock n z = z • (1 : Matrix (Fin n) (Fin n) ℂ) + N := by
+    ext i j
+    by_cases hij : i = j
+    · subst j
+      simp [N, jordanBlock_apply]
+    · simp [N, jordanBlock_apply, hij]
+  have hS : w • (1 : Matrix (Fin n) (Fin n) ℂ) - jordanBlock n z =
+      (w - z) • (1 - T) := by
+    have hT : T = (w - z)⁻¹ • N := rfl
+    rw [hJ, sub_add_eq_sub_sub, ← sub_smul, smul_sub, hT, smul_smul,
+      mul_inv_cancel₀ (sub_ne_zero.mpr hw), one_smul]
+  apply Matrix.inv_eq_right_inv
+  rw [hS, smul_mul_smul_comm, mul_inv_cancel₀ (sub_ne_zero.mpr hw), one_smul,
+    mul_neg_geom_sum, ht, sub_zero]
+
+/-- Each Jordan resolvent entry is either zero or a reciprocal power of the distance
+from the eigenvalue. -/
+private theorem inv_smul_one_sub_jordanBlock_apply {n : ℕ} {w z : ℂ} (hw : w ≠ z)
+    (i j : Fin n) :
+    ((w • (1 : Matrix (Fin n) (Fin n) ℂ) - jordanBlock n z)⁻¹) i j =
+      if i ≤ j then 1 / (w - z) ^ (j.val - i.val + 1) else 0 := by
+  rw [inv_smul_one_sub_jordanBlock hw]
+  simp only [Matrix.smul_apply, Matrix.sum_apply, smul_pow, pow_jordanBlock_zero_apply]
+  by_cases hij : i ≤ j
+  · have hd : j.val - i.val ∈ Finset.range n :=
+      Finset.mem_range.mpr ((Nat.sub_le _ _).trans_lt j.isLt)
+    have hk (k : ℕ) : j.val = i.val + k ↔ k = j.val - i.val := by omega
+    simp only [hk, smul_eq_mul, mul_ite, mul_one, mul_zero, Finset.sum_ite_eq', hd,
+      ite_true, ite_eq_left hij, one_div, inv_pow, pow_succ']
+    field_simp
+  · have hk (k : ℕ) : j.val ≠ i.val + k := by omega
+    simp only [hk, ite_false, smul_zero, Finset.sum_const_zero, ite_eq_right hij]
+
 /-- **Gap 6.2.** The contour functional calculus on a Jordan block uses the scalar
 derivatives of the holomorphic function. -/
 theorem matrixFunctionOnCircle_jordanBlock_apply {n : ℕ}
@@ -235,7 +292,59 @@ theorem matrixFunctionOnCircle_jordanBlock_apply {n : ℕ}
     matrixFunctionOnCircle f c r (jordanBlock n z) i j =
       if i ≤ j then iteratedDeriv (j.val - i.val) f z / (j.val - i.val).factorial
       else 0 := by
-  sorry
+  have hr : 0 ≤ r := (Metric.nonempty_ball.mp ⟨z, hz⟩).le
+  let G : ℂ → Matrix (Fin n) (Fin n) ℂ :=
+    fun w ↦ f w • (w • (1 : Matrix (Fin n) (Fin n) ℂ) - jordanBlock n z)⁻¹
+  let Eₗ : Matrix (Fin n) (Fin n) ℂ →ₗ[ℂ] ℂ :=
+    { toFun := fun M ↦ M i j
+      map_add' := fun _ _ ↦ rfl
+      map_smul' := fun _ _ ↦ rfl }
+  let E := Eₗ.toContinuousLinearMap
+  have hne (w : ℂ) (hw : w ∈ Metric.sphere c r) : w ≠ z := by
+    intro h
+    subst w
+    exact (Metric.mem_ball.mp hz).ne (Metric.mem_sphere.mp hw)
+  have hc : ContinuousOn G (Metric.sphere c r) := by
+    have hf' := hf.continuousOn.mono Metric.sphere_subset_closedBall
+    have hg : ContinuousOn (fun w : ℂ ↦ (w - z)⁻¹) (Metric.sphere c r) :=
+      (continuous_id.sub continuous_const).continuousOn.inv₀ fun w hw ↦ sub_ne_zero.mpr (hne w hw)
+    have hT : ContinuousOn (fun w : ℂ ↦ (w - z)⁻¹ • jordanBlock n (0 : ℂ)) (Metric.sphere c r) :=
+      hg.smul continuousOn_const
+    have hsum := continuousOn_finsetSum (Finset.range n) fun k _ ↦ hT.pow k
+    refine (hf'.smul (hg.smul hsum)).congr ?_
+    intro w hw
+    dsimp only [G]
+    rw [inv_smul_one_sub_jordanBlock (hne w hw)]
+    rfl
+  have hcomm : E (circleIntegral G c r) = circleIntegral (fun w ↦ E (G w)) c r := by
+    unfold circleIntegral
+    rw [← E.intervalIntegral_comp_comm (hc.circleIntegrable hr).out]
+    simp_rw [map_smul]
+  rw [matrixFunctionOnCircle_def, Matrix.smul_apply]
+  have hentry : (circleIntegral G c r) i j = circleIntegral (fun w ↦ E (G w)) c r := hcomm
+  rw [hentry]
+  have hEval (w : ℂ) (hw : w ∈ Metric.sphere c r) :
+      E (G w) = f w * (if i ≤ j then 1 / (w - z) ^ (j.val - i.val + 1) else 0) :=
+    congrArg (fun t ↦ f w * t) (inv_smul_one_sub_jordanBlock_apply (hne w hw) i j)
+  by_cases hij : i ≤ j
+  · rw [ite_eq_left hij]
+    have hC := hf.differentiableOn.circleIntegral_one_div_sub_pow_smul (j.val - i.val) hz
+    have hval : circleIntegral (fun w ↦ E (G w)) c r =
+        circleIntegral (fun w ↦ (1 / (w - z) ^ (j.val - i.val + 1)) • f w) c r := by
+      apply circleIntegral.integral_congr hr
+      intro w hw
+      simpa only [ite_eq_left hij, smul_eq_mul, mul_comm] using hEval w hw
+    rw [hval, hC]
+    simp only [smul_eq_mul]
+    have hpi : (Real.pi : ℂ) ≠ 0 := Complex.ofReal_ne_zero.mpr Real.pi_ne_zero
+    field_simp [Complex.I_ne_zero, hpi]
+  · rw [ite_eq_right hij]
+    have hzero : circleIntegral (fun w ↦ E (G w)) c r = 0 := calc
+      _ = circleIntegral (fun _ ↦ (0 : ℂ)) c r :=
+        circleIntegral.integral_congr hr fun w hw ↦ by
+          simpa only [ite_eq_right hij, mul_zero] using hEval w hw
+      _ = 0 := by simp [circleIntegral]
+    rw [hzero, smul_zero]
 
 /-- **Gap 6.4.** The Fréchet derivative of the contour functional calculus appears as the
 upper-right block of the same function evaluated on the block triangular input. -/

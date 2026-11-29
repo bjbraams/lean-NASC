@@ -13,7 +13,8 @@ import NASC.Support.LinearAlgebra
 Schur and singular value factorizations, power and Rayleigh quotient iterations, the QR
 algorithm, Hessenberg reduction and shifted QR steps, backward error of unitary reductions,
 Arnoldi and Lanczos (Kaniel–Paige–Saad), Golub–Kahan bidiagonalization, Keldysh's theorem and
-block companion linearizations of matrix polynomials. Gap numbers refer to section 4 of
+block companion linearizations of matrix polynomials. The singular value factorization uses
+TauCeti’s rectangular operator decomposition. Gap numbers refer to section 4 of
 `GAPS.md`.
 
 ## Notation
@@ -63,7 +64,36 @@ theorem exists_unitary_conjTranspose_mul_eq_singularValueDiagonal
     ∃ (U : Matrix (Fin m) (Fin m) 𝕜) (V : Matrix (Fin n) (Fin n) 𝕜),
       U ∈ unitary (Matrix (Fin m) (Fin m) 𝕜) ∧ V ∈ unitary (Matrix (Fin n) (Fin n) 𝕜) ∧
       Uᴴ * A * V = singularValueDiagonal A := by
-  sorry
+  -- TauCeti's rectangular operator SVD in the standard Euclidean bases.
+  let e := EuclideanSpace.basisFun (Fin n) 𝕜
+  let f := EuclideanSpace.basisFun (Fin m) 𝕜
+  obtain ⟨u, v, h⟩ := A.toEuclideanLin.exists_linearIsometryEquiv_eq_comp_toLin_comp e f
+  let U := u.toMatrix f.toBasis f.toBasis
+  let V := v.toMatrix e.toBasis e.toBasis
+  have hU : U ∈ unitary (Matrix (Fin m) (Fin m) 𝕜) := u.toMatrix_mem_unitaryGroup f f
+  have hV : V ∈ unitary (Matrix (Fin n) (Fin n) 𝕜) := v.toMatrix_mem_unitaryGroup e e
+  have hu : (u : EuclideanSpace 𝕜 (Fin m) →ₗ[𝕜] EuclideanSpace 𝕜 (Fin m)) =
+      u.toLinearEquiv.toLinearMap := rfl
+  have hv : (v : EuclideanSpace 𝕜 (Fin n) →ₗ[𝕜] EuclideanSpace 𝕜 (Fin n)) =
+      v.toLinearEquiv.toLinearMap := rfl
+  rw [hu, hv] at h
+  have hA : A = U * singularValueDiagonal A * V := by
+    have hdiag : singularValueDiagonal A =
+        Matrix.of (fun (j : Fin m) (i : Fin n) ↦
+          if (j : ℕ) = i then (A.toEuclideanLin.singularValues i : 𝕜) else 0) := by
+      ext j i
+      by_cases hij : j.val = i.val <;> simp [singularValueDiagonal_apply, hij]
+    rw [hdiag]
+    simpa only [U, V, e, f, toEuclideanLin_eq_toLin_orthonormal,
+      LinearMap.toMatrix_comp e.toBasis e.toBasis f.toBasis,
+      LinearMap.toMatrix_comp e.toBasis f.toBasis f.toBasis, LinearMap.toMatrix_toLin,
+      Matrix.mul_assoc] using congrArg (LinearMap.toMatrix e.toBasis f.toBasis) h
+  refine ⟨U, Vᴴ, hU, Unitary.star_mem hV, ?_⟩
+  have h₁ : Uᴴ * U = 1 := Unitary.star_mul_self_of_mem hU
+  have h₂ : V * Vᴴ = 1 := Unitary.mul_star_self_of_mem hV
+  nth_rw 1 [hA]
+  rw [← Matrix.mul_assoc Uᴴ, ← Matrix.mul_assoc Uᴴ, h₁, Matrix.one_mul,
+    Matrix.mul_assoc, h₂, Matrix.mul_one]
 
 /-- Normalize the new vector in one power iteration. When `A x = 0` the step returns `0`. -/
 def powerStep {𝕜 E : Type*} [RCLike 𝕜] [NormedAddCommGroup E] [NormedSpace 𝕜 E]
@@ -390,6 +420,75 @@ theorem det_blockCompanionPencil {R : Type*} [CommRing R] {n : ℕ} (d : ℕ)
     (blockCompanionPencil d D z).det = (∑ j ∈ Finset.range (d + 2), z ^ j • D j).det := by
   sorry
 
+/-- The lower rows of a block companion pencil encode the shift equations. -/
+private theorem blockCompanionPencil_mulVec_succ {R : Type*} [CommRing R] {d n : ℕ}
+    (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R) (x : Fin (d + 1) × Fin n → R)
+    (i : Fin d) (a : Fin n) :
+    (blockCompanionPencil d D z *ᵥ x) (i.succ, a) =
+      x (i.succ, a) - z * x (i.castSucc, a) := by
+  have hentry (j : Fin (d + 1)) :
+      (if i.succ = j then (1 : R) else if i.succ.val = j.val + 1 then -z else 0) *
+        x (j, a) =
+      (if j = i.succ then x (i.succ, a) else 0) -
+        (if j = i.castSucc then z * x (i.castSucc, a) else 0) := by
+    have h₁ : i.succ ≠ i.castSucc := by intro h; exact Nat.succ_ne_self _ (Fin.val_eq_of_eq h)
+    have h₂ : i.succ.val = j.val + 1 ↔ j = i.castSucc := by
+      simp only [Fin.val_succ, Nat.add_right_cancel_iff, Fin.ext_iff, Fin.val_castSucc, eq_comm]
+    by_cases hs : j = i.succ
+    · subst j
+      simp [h₁]
+    · by_cases hc : j = i.castSucc
+      · subst j
+        simp [h₁, Ne.symm h₁]
+      · have heq : i.succ.val ≠ j.val + 1 := fun h ↦ hc (h₂.mp h)
+        simp only [ite_eq_right (Ne.symm hs), ite_eq_right heq, ite_eq_right hs,
+          ite_eq_right hc, zero_mul, sub_zero]
+  calc
+    (blockCompanionPencil d D z *ᵥ x) (i.succ, a) =
+        ∑ j, ((if i.succ = j then 1 else if i.succ.val = j.val + 1 then -z else 0) *
+          x (j, a)) := by
+      simp only [Matrix.mulVec, dotProduct, Fintype.sum_prod_type]
+      refine Finset.sum_congr rfl fun j _ ↦ ?_
+      rw [Finset.sum_eq_single a _ (fun ha ↦ (ha (Finset.mem_univ _)).elim)]
+      · simp only [blockCompanionPencil_apply, Fin.val_succ, Nat.succ_ne_zero, ite_false,
+          ne_self_iff_false]
+      · intro b _ hb
+        simp [blockCompanionPencil_apply, Ne.symm hb]
+    _ = _ := by
+      simp only [hentry, Finset.sum_sub_distrib, Finset.sum_ite_eq', Finset.mem_univ, ite_true]
+
+/-- The leading row of the pencil evaluates the matrix polynomial on a lifted vector. -/
+private theorem blockCompanionPencil_mulVec_zero {R : Type*} [CommRing R] {d n : ℕ}
+    (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R) (v : Fin n → R) (a : Fin n) :
+    (blockCompanionPencil d D z *ᵥ fun x ↦ z ^ x.1.val * v x.2) (0, a) =
+      ((∑ j ∈ Finset.range (d + 2), z ^ j • D j) *ᵥ v) a := by
+  have hentry (j : Fin (d + 1)) (b : Fin n) :
+      blockCompanionPencil d D z (0, a) (j, b) * (z ^ j.val * v b) =
+      z ^ j.val * (D j.val a b * v b) +
+        (if j = Fin.last d then z ^ (d + 1) * (D (d + 1) a b * v b) else 0) := by
+    by_cases hj : j = Fin.last d
+    · subst j
+      simp only [blockCompanionPencil_apply, Fin.val_zero, ite_true, Fin.val_last, pow_succ]
+      ring
+    · have hj' : j.val ≠ d := by simpa only [Fin.ext_iff, Fin.val_last] using hj
+      simp only [blockCompanionPencil_apply, Fin.val_zero, hj', hj, ite_true, ite_false,
+        add_zero]
+      ring
+  calc
+    (blockCompanionPencil d D z *ᵥ fun x ↦ z ^ x.1.val * v x.2) (0, a) =
+        (∑ j : Fin (d + 1), z ^ j.val * (D j.val *ᵥ v) a) +
+          z ^ (d + 1) * (D (d + 1) *ᵥ v) a := by
+      simp only [Matrix.mulVec, dotProduct, Fintype.sum_prod_type, hentry, Finset.sum_add_distrib]
+      simp_rw [← Finset.mul_sum]
+      rw [Finset.sum_comm (s := Finset.univ) (t := Finset.univ)
+        (f := fun j : Fin (d + 1) ↦ fun b : Fin n ↦
+          if j = Fin.last d then z ^ (d + 1) * (D (d + 1) a b * v b) else 0)]
+      simp only [Finset.sum_ite_eq', Finset.mem_univ, ite_true, ← Finset.mul_sum]
+    _ = _ := by
+      rw [Fin.sum_univ_eq_sum_range (fun j ↦ z ^ j * (D j *ᵥ v) a), ← Finset.sum_range_succ,
+        Matrix.sum_mulVec]
+      simp only [Finset.sum_apply, Matrix.smul_mulVec, Pi.smul_apply, smul_eq_mul]
+
 /-- **Gap 4.19.** Kernel vectors of the pencil are exactly lifted polynomial kernel vectors. -/
 theorem blockCompanionPencil_mulVec_eq_zero_iff {R : Type*} [CommRing R] {n : ℕ}
     (d : ℕ) (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R)
@@ -397,6 +496,28 @@ theorem blockCompanionPencil_mulVec_eq_zero_iff {R : Type*} [CommRing R] {n : �
     blockCompanionPencil d D z *ᵥ x = 0 ↔
       ∃ v : Fin n → R, (∑ j ∈ Finset.range (d + 2), z ^ j • D j) *ᵥ v = 0 ∧
         ∀ i a, x (i, a) = z ^ i.val * v a := by
-  sorry
+  constructor
+  · intro h
+    let v (a : Fin n) := x (0, a)
+    have hlift (i : Fin (d + 1)) (a : Fin n) : x (i, a) = z ^ i.val * v a := by
+      induction i using Fin.induction with
+      | zero => simp [v]
+      | succ i ih =>
+        have hrow := congrFun h (i.succ, a)
+        rw [blockCompanionPencil_mulVec_succ, Pi.zero_apply, sub_eq_zero] at hrow
+        rw [hrow, ih, Fin.val_succ, Fin.val_castSucc, pow_succ', mul_assoc]
+    have hx : x = fun p ↦ z ^ p.1.val * v p.2 := funext fun (i, a) ↦ hlift i a
+    refine ⟨v, funext fun a ↦ ?_, hlift⟩
+    have hrow := congrFun h (0, a)
+    rw [hx, blockCompanionPencil_mulVec_zero] at hrow
+    exact hrow
+  · rintro ⟨v, hv, hlift⟩
+    have hx : x = fun p ↦ z ^ p.1.val * v p.2 := funext fun (i, a) ↦ hlift i a
+    ext ⟨i, a⟩
+    refine Fin.cases ?_ (fun j ↦ ?_) i
+    · rw [hx, blockCompanionPencil_mulVec_zero, hv]
+      rfl
+    · rw [blockCompanionPencil_mulVec_succ, hlift, hlift, Fin.val_succ, Fin.val_castSucc,
+        pow_succ', mul_assoc, sub_self, Pi.zero_apply]
 
 end NASC

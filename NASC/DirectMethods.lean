@@ -6,13 +6,18 @@ public import Mathlib.Combinatorics.SimpleGraph.Walk.Basic
 public import Mathlib.LinearAlgebra.Matrix.Block
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 
+import TauCeti.Analysis.Matrix.LDL
+import TauCeti.Analysis.Matrix.Triangular
+import TauCeti.LinearAlgebra.Matrix.Triangular
+
 /-!
 # Direct methods
 
 LU, Cholesky and QR factorizations, exact partial pivoting and rounded elimination, Householder
 error accumulation, normal equations, iterative refinement and elimination graphs. Gap numbers
 refer to section 3 of `GAPS.md`. The least-squares proofs use Mathlib's adjoint criterion for a
-residual minimizer.
+residual minimizer. Thin QR uses TauCeti's Cholesky factorization and triangular unitary
+uniqueness.
 
 ## Notation
 
@@ -271,7 +276,72 @@ theorem exists_unitary_mul_upperTrapezoidal {𝕜 : Type*} [RCLike 𝕜] {m n : 
     ∃ (Q : Matrix (Fin m) (Fin m) 𝕜) (R : Matrix (Fin m) (Fin n) 𝕜),
       Q ∈ unitary (Matrix (Fin m) (Fin m) 𝕜) ∧
         (∀ i j, j.val < i.val → R i j = 0) ∧ Q * R = A := by
-  sorry
+  let e := EuclideanSpace.basisFun (Fin m) 𝕜
+  let g := EuclideanSpace.basisFun (Fin n) 𝕜
+  let f (j : Fin m) := if h : j.val < n then A.toEuclideanLin (g ⟨j.val, h⟩) else 0
+  have hd : Module.finrank 𝕜 (EuclideanSpace 𝕜 (Fin m)) = Fintype.card (Fin m) :=
+    finrank_euclideanSpace
+  let q := InnerProductSpace.gramSchmidtOrthonormalBasis hd f
+  let u := LinearIsometryEquiv.refl 𝕜 (EuclideanSpace 𝕜 (Fin m))
+  let Q := u.toMatrix q.toBasis e.toBasis
+  let R := A.toEuclideanLin.toMatrix g.toBasis q.toBasis
+  refine ⟨Q, R, u.toMatrix_mem_unitaryGroup q e, ?_, ?_⟩
+  · intro i j hij
+    have hj : j.val < m := hij.trans i.isLt
+    let j' : Fin m := ⟨j.val, hj⟩
+    have hf : f j' = A.toEuclideanLin (g j) := dite_eq_left j.isLt
+    have hR : R i j = q.repr (A.toEuclideanLin (g j)) i := by
+      simp only [R, LinearMap.toMatrix_apply, OrthonormalBasis.coe_toBasis]
+      rfl
+    rw [hR, ← hf]
+    exact InnerProductSpace.gramSchmidtOrthonormalBasis_inv_triangular' hd f (hij : j' < i)
+  · have hQ : Q = LinearMap.toMatrix q.toBasis e.toBasis LinearMap.id := rfl
+    rw [hQ, ← LinearMap.toMatrix_comp, LinearMap.id_comp,
+      Matrix.toEuclideanLin_eq_toLin_orthonormal, LinearMap.toMatrix_toLin]
+
+/-- An upper triangular matrix with nonzero diagonal is invertible. -/
+private theorem isUnit_det_of_isUpperTriangular {𝕜 : Type*} [Field 𝕜] {n : ℕ}
+    {R : Matrix (Fin n) (Fin n) 𝕜} (hR : R.IsUpperTriangular) (hd : ∀ i, R i i ≠ 0) :
+    IsUnit R.det := by
+  rw [det_of_isUpperTriangular hR, isUnit_iff_ne_zero]
+  exact Finset.prod_ne_zero_iff.mpr fun i _ ↦ hd i
+
+/-- Upper triangular factors with positive diagonal have unique products with isometric columns. -/
+private theorem thinQR_unique {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
+    {Q Q' : Matrix (Fin m) (Fin n) 𝕜} {R R' : Matrix (Fin n) (Fin n) 𝕜}
+    (hQ : Qᴴ * Q = 1) (hQ' : Q'ᴴ * Q' = 1) (hR : R.IsUpperTriangular)
+    (hR' : R'.IsUpperTriangular) (hp : ∀ i, 0 < R i i) (hp' : ∀ i, 0 < R' i i)
+    (h : Q' * R' = Q * R) : Q' = Q ∧ R' = R := by
+  have hd := isUnit_det_of_isUpperTriangular hR (fun i ↦ (hp i).ne')
+  let : Invertible R := Matrix.invertibleOfIsUnitDet R hd
+  let W := R' * R⁻¹
+  have hWq : Q' * W = Q := by
+    have hW : W = R' * R⁻¹ := rfl
+    rw [hW, ← Matrix.mul_assoc, h, Matrix.mul_assoc, Matrix.mul_nonsing_inv _ hd, Matrix.mul_one]
+  have hWu : W ∈ Matrix.unitaryGroup (Fin n) 𝕜 := by
+    rw [Matrix.mem_unitaryGroup_iff', Matrix.star_eq_conjTranspose]
+    calc
+      Wᴴ * W = (Q' * W)ᴴ * (Q' * W) := by
+        have hc : (Q' * W)ᴴ = Wᴴ * Q'ᴴ := conjTranspose_mul _ _
+        rw [hc, Matrix.mul_assoc Wᴴ, ← Matrix.mul_assoc Q'ᴴ, hQ', Matrix.one_mul]
+      _ = 1 := by rw [hWq, hQ]
+  have hir : R⁻¹.IsUpperTriangular := blockTriangular_inv_of_blockTriangular hR
+  have hwp (i : Fin n) : 0 < W i i := by
+    have hdiag : W i i = R' i i * R⁻¹ i i :=
+      Matrix.mul_apply_diag_of_isUpperTriangular hR' hir i
+    have heq : R⁻¹ i i = (R i i)⁻¹ :=
+      eq_inv_of_mul_eq_one_left (Matrix.inv_apply_diag_mul_of_isUpperTriangular hR i)
+    rw [hdiag, heq]
+    exact mul_pos (hp' i) (RCLike.inv_pos_of_pos (hp i))
+  -- TauCeti's upper triangular unitary uniqueness applies to the change of factor.
+  have hw : W = 1 :=
+    Matrix.IsUpperTriangular.eq_one_of_mem_unitaryGroup (M := W) (hR'.mul hir) hWu hwp
+  refine ⟨by simpa only [hw, Matrix.mul_one] using hWq, ?_⟩
+  calc
+    R' = W * R := by
+      have hW : W = R' * R⁻¹ := rfl
+      rw [hW, Matrix.mul_assoc, Matrix.nonsing_inv_mul _ hd, Matrix.mul_one]
+    _ = R := by rw [hw, Matrix.one_mul]
 
 /-- **Gap 3.9.** The thin QR factorization with positive diagonal is unique at full rank. -/
 theorem existsUnique_thinQR {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
@@ -279,7 +349,28 @@ theorem existsUnique_thinQR {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
     ∃! QR : Matrix (Fin m) (Fin n) 𝕜 × Matrix (Fin n) (Fin n) 𝕜,
       QR.1ᴴ * QR.1 = 1 ∧ QR.2.IsUpperTriangular ∧
       (∀ i, 0 < QR.2 i i) ∧ QR.1 * QR.2 = A := by
-  sorry
+  have hmul : Function.Injective A.mulVec := by
+    intro x y h
+    have hxy : A.toEuclideanLin (WithLp.toLp 2 x) = A.toEuclideanLin (WithLp.toLp 2 y) :=
+      congrArg (WithLp.toLp 2) h
+    exact congrArg WithLp.ofLp (hA hxy)
+  -- TauCeti's Cholesky factor gives the positive diagonal and normalizes the column Gram matrix.
+  have hGram := Matrix.PosDef.conjTranspose_mul_self A hmul
+  obtain ⟨R, hRt, hRp, hR⟩ := hGram.exists_isUpperTriangular_conjTranspose_mul_self_eq
+  have hd := isUnit_det_of_isUpperTriangular hRt (fun i ↦ (hRp i).ne')
+  let Q := A * R⁻¹
+  have hQ : Qᴴ * Q = 1 := calc
+    Qᴴ * Q = (R⁻¹)ᴴ * (Aᴴ * A) * R⁻¹ := by simp only [Q, conjTranspose_mul, Matrix.mul_assoc]
+    _ = (R * R⁻¹)ᴴ * (R * R⁻¹) := by
+      simp only [← hR, conjTranspose_mul, Matrix.mul_assoc]
+    _ = 1 := by rw [Matrix.mul_nonsing_inv _ hd, conjTranspose_one, Matrix.one_mul]
+  have hQR : Q * R = A := by
+    have hQc : Q = A * R⁻¹ := rfl
+    rw [hQc, Matrix.mul_assoc, Matrix.nonsing_inv_mul _ hd, Matrix.mul_one]
+  refine ⟨(Q, R), ⟨hQ, hRt, hRp, hQR⟩, ?_⟩
+  rintro ⟨Q', R'⟩ ⟨hQ', hRt', hRp', hQR'⟩
+  have ⟨hq, hr⟩ := thinQR_unique hQ hQ' hRt hRt' hRp hRp' (hQR'.trans hQR.symm)
+  exact Prod.ext hq hr
 
 /-- **Gap 3.10.** Accumulation of local normwise backward errors in a sequence of
 orthogonal Householder updates. The input per-stage bound is relative to the current block. -/

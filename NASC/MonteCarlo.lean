@@ -8,11 +8,13 @@ public import Mathlib.Probability.Distributions.Gaussian.Real
 public import Mathlib.Probability.IdentDistrib
 public import Mathlib.Probability.Independence.Basic
 
+
 /-!
 # Monte Carlo and quasi-Monte Carlo
 
 Studentized estimation, importance sampling, detailed balance, discrepancy,
-component-by-component lattice selection and multilevel work estimates.
+component-by-component lattice selection and multilevel work estimates. The importance
+sampling bound uses Mathlib's Hölder inequality for extended nonnegative integrals.
 
 ## Main definitions
 
@@ -78,6 +80,57 @@ theorem sampleVariance_tendsto_and_coverage {Ω : Type*} [MeasurableSpace Ω]
       atTop (𝓝 (gaussianReal 0 1 (Icc (-q) q)))) := by
   sorry
 
+/-- Change of measure preserves the first absolute moment of the weighted integrand,
+which bounds its second moment by Cauchy–Schwarz. -/
+private theorem importanceSampling_secondMoment_le {Ω : Type*} [MeasurableSpace Ω]
+    (P Q : Measure Ω) [IsProbabilityMeasure Q] {Z L : Ω → ℝ}
+    (hZ : Measurable Z) (hL : Measurable L) (hL₀ : ∀ x, 0 ≤ L x)
+    {a : ℝ} (ha : 0 ≤ a) (hmass : ∫⁻ x, ENNReal.ofReal |Z x| ∂P = ENNReal.ofReal a)
+    (hchange : P.restrict {x | Z x ≠ 0} =
+      (Q.withDensity fun x ↦ ENNReal.ofReal (L x)).restrict {x | Z x ≠ 0}) :
+    ENNReal.ofReal (a ^ 2) ≤ ∫⁻ x, ENNReal.ofReal ((Z x * L x) ^ 2) ∂Q := by
+  let S := {x | Z x ≠ 0}
+  let W := fun x ↦ ENNReal.ofReal |Z x|
+  let l := fun x ↦ ENNReal.ofReal (L x)
+  let F := fun x ↦ ENNReal.ofReal (|Z x| * L x)
+  have hS : MeasurableSet S := (hZ (measurableSet_singleton 0)).compl
+  have hZabs : Measurable (fun x ↦ |Z x|) := continuous_abs.measurable.comp hZ
+  have hW : Measurable W := hZabs.ennreal_ofReal
+  have hl : Measurable l := hL.ennreal_ofReal
+  have hF : Measurable F := (hZabs.mul hL).ennreal_ofReal
+  have hFl : l * W = F := by
+    ext x
+    exact (ENNReal.ofReal_mul (hL₀ x)).symm.trans (congrArg ENNReal.ofReal (mul_comm _ _))
+  have hWsupp : Function.support W ⊆ S := by
+    intro x hx hzero
+    exact hx (by simp only [W, hzero, abs_zero, ENNReal.ofReal_zero])
+  have hFsupp : Function.support F ⊆ S := by
+    intro x hx hzero
+    exact hx (by simp only [F, hzero, abs_zero, zero_mul, ENNReal.ofReal_zero])
+  have hmean : ∫⁻ x, F x ∂Q = ENNReal.ofReal a := calc
+    _ = ∫⁻ x in S, F x ∂Q := (setLIntegral_eq_of_support_subset hFsupp).symm
+    _ = ∫⁻ x in S, W x ∂Q.withDensity l :=
+      ((setLIntegral_withDensity_eq_setLIntegral_mul Q hl hW hS).trans
+        (congrArg (fun g : Ω → ℝ≥0∞ ↦ ∫⁻ x in S, g x ∂Q) hFl)).symm
+    _ = ∫⁻ x in S, W x ∂P := by rw [hchange]
+    _ = _ := (setLIntegral_eq_of_support_subset hWsupp).trans hmass
+  have hconj : (2 : ℝ).HolderConjugate 2 := by norm_num [Real.holderConjugate_iff]
+  have H := ENNReal.lintegral_mul_le_Lp_mul_Lq Q hconj
+    (f := F) (g := fun _ ↦ 1) hF.aemeasurable measurable_const.aemeasurable
+  simp only [Pi.mul_apply, mul_one, ENNReal.one_rpow, lintegral_const, measure_univ, hmean] at H
+  have Hsq := ENNReal.rpow_le_rpow H (by norm_num : (0 : ℝ) ≤ 2)
+  have hone : (1 / 2 : ℝ) * 2 = 1 := by norm_num
+  rw [← ENNReal.rpow_mul, hone, ENNReal.rpow_one] at Hsq
+  rw [ENNReal.ofReal_pow ha, ← ENNReal.rpow_natCast _ 2]
+  calc
+    _ ≤ ∫⁻ x, F x ^ (2 : ℝ) ∂Q := Hsq
+    _ = _ := by
+      apply lintegral_congr
+      intro x
+      rw [← Nat.cast_two, ENNReal.rpow_natCast]
+      dsimp only [F]
+      rw [← ENNReal.ofReal_pow (mul_nonneg (abs_nonneg _) (hL₀ x)), mul_pow, mul_pow, sq_abs]
+
 /-- **Gap 23.3.** The absolute-integrand proposal attains the least second
 moment among admissible importance sampling laws, including infinite moments. -/
 theorem importanceSampling_optimal_secondMoment {Ω : Type*} [MeasurableSpace Ω]
@@ -93,7 +146,44 @@ theorem importanceSampling_optimal_secondMoment {Ω : Type*} [MeasurableSpace Ω
       Measurable L → (∀ x, 0 ≤ L x) →
       P.restrict S = (Q.withDensity fun x ↦ ENNReal.ofReal (L x)).restrict S →
       ENNReal.ofReal (a ^ 2) ≤ ∫⁻ x, ENNReal.ofReal ((Z x * L x) ^ 2) ∂Q := by
-  sorry
+  intro a Q₀ L₀ S
+  let ρ := fun x ↦ ENNReal.ofReal (|Z x| / a)
+  let ℓ := fun x ↦ ENNReal.ofReal (L₀ x)
+  have ha : 0 < a := hpos
+  have hZabs : Measurable (fun x ↦ |Z x|) := continuous_abs.measurable.comp hZ
+  have hρ : Measurable ρ := (hZabs.div_const a).ennreal_ofReal
+  have hℓ : Measurable ℓ := (measurable_const.div hZabs).ennreal_ofReal
+  have hS : MeasurableSet S := (hZ (measurableSet_singleton 0)).compl
+  have hmass : ∫⁻ x, ENNReal.ofReal |Z x| ∂P = ENNReal.ofReal a :=
+    (ofReal_integral_eq_lintegral_ofReal hI.abs (ae_of_all _ fun x ↦ abs_nonneg (Z x))).symm
+  have hnorm : Q₀ univ = 1 := by
+    rw [withDensity_apply _ MeasurableSet.univ, Measure.restrict_univ]
+    simp_rw [div_eq_mul_inv, ENNReal.ofReal_mul (abs_nonneg _)]
+    rw [lintegral_mul_const _ hZabs.ennreal_ofReal, hmass, ← ENNReal.ofReal_mul ha.le,
+      mul_inv_cancel₀ ha.ne', ENNReal.ofReal_one]
+  have hrestore : P.restrict S = (Q₀.withDensity ℓ).restrict S := by
+    have hQ : Q₀ = P.withDensity ρ := rfl
+    rw [hQ, ← withDensity_mul P hρ hℓ, restrict_withDensity hS]
+    symm
+    refine (withDensity_congr_ae ((ae_restrict_mem hS).mono fun x hx ↦ ?_)).trans withDensity_one
+    have hx₀ : |Z x| ≠ 0 := abs_ne_zero.mpr hx
+    simp only [ρ, ℓ, L₀, Pi.one_apply, Pi.mul_apply]
+    rw [← ENNReal.ofReal_mul (div_nonneg (abs_nonneg _) ha.le)]
+    have he : |Z x| / a * (a / |Z x|) = 1 := by field_simp
+    rw [he, ENNReal.ofReal_one]
+  refine ⟨hnorm, hrestore, ?_, fun Q hQ L hL hL₀ hchange ↦ ?_⟩
+  · have hQ : Q₀ = P.withDensity ρ := rfl
+    have hSae : ∀ᵐ x ∂Q₀, x ∈ S := by
+      rw [hQ, ae_withDensity_iff hρ]
+      exact ae_of_all _ fun x hx hzero ↦ hx (by
+        simp only [ρ, hzero, abs_zero, zero_div, ENNReal.ofReal_zero])
+    have he : (fun x ↦ ENNReal.ofReal ((Z x * L₀ x) ^ 2)) =ᵐ[Q₀]
+        fun _ ↦ ENNReal.ofReal (a ^ 2) := by
+      filter_upwards [hSae] with x hx
+      have habs : |Z x| ≠ 0 := abs_ne_zero.mpr hx
+      simp only [L₀, mul_pow, ← sq_abs (Z x), div_pow, mul_div_cancel₀ _ (pow_ne_zero 2 habs)]
+    rw [lintegral_congr_ae he, lintegral_const, hnorm, mul_one]
+  · exact importanceSampling_secondMoment_le P Q hZ hL hL₀ ha.le hmass hchange
 
 /-- Metropolis--Hastings transition weights from a proposal and unnormalized target. The
 target is used with positive weights; at `π x = 0` the junk division `/ 0` makes every
@@ -120,7 +210,42 @@ theorem metropolisHastings_detailedBalance {X : Type*} [Countable X] [DecidableE
     let p := metropolisHastings π q
     (∀ x y, 0 ≤ p x y ∧ π x * p x y = π y * p y x) ∧
       (∀ x, (∑' y, p x y) = 1) ∧ ∀ y, (∑' x, π x * p x y) = π y := by
-  sorry
+  intro p
+  let r : X → X → ℝ := fun x y ↦ if y = x then 0 else min (q x y) (π y * q y x / π x)
+  have hr₀ (x y : X) : 0 ≤ r x y := by
+    dsimp only [r]
+    split_ifs
+    · exact le_rfl
+    · exact le_min (hq x y) (div_nonneg (mul_nonneg (hπ y).le (hq y x)) (hπ x).le)
+  have hrq (x y : X) : r x y ≤ q x y := by
+    dsimp only [r]
+    split_ifs
+    · exact hq x y
+    · exact min_le_left _ _
+  have hrs (x : X) : Summable (r x) :=
+    Summable.of_nonneg_of_le (hr₀ x) (hrq x) (hqs x).1
+  have hmass (x : X) : ∑' y, r x y ≤ 1 :=
+    (hasSum_le (hrq x) (hrs x).hasSum (hqs x).1.hasSum).trans_eq (hqs x).2
+  have hp (x y : X) : p x y = r x y + if y = x then 1 - ∑' z, r x z else 0 := by
+    by_cases hxy : y = x
+    · subst y
+      simp only [p, metropolisHastings_def, r, eq_self, ite_true, zero_add]
+    · simp only [p, metropolisHastings_def, r, hxy, Ne.symm hxy, ite_false, add_zero]
+  have hbalance (x y : X) : π x * p x y = π y * p y x := by
+    by_cases hxy : x = y
+    · subst y
+      rfl
+    · simp only [p, metropolisHastings_def, hxy, Ne.symm hxy, ite_false,
+        mul_min_of_nonneg _ _ (hπ _).le]
+      rw [mul_div_cancel₀ _ (hπ x).ne', mul_div_cancel₀ _ (hπ y).ne', min_comm]
+  have hrow (x : X) : HasSum (p x) 1 := by
+    have hd : HasSum (fun y ↦ if y = x then 1 - ∑' z, r x z else 0) (1 - ∑' z, r x z) :=
+      hasSum_ite_eq x _
+    simpa only [← hp, add_sub_cancel] using (hrs x).hasSum.add hd
+  refine ⟨fun x y ↦ ⟨?_, hbalance x y⟩, fun x ↦ (hrow x).tsum_eq, fun y ↦ ?_⟩
+  · rw [hp]
+    exact add_nonneg (hr₀ x y) (by split_ifs <;> linarith only [hmass x])
+  · simp only [hbalance _ y, tsum_mul_left, (hrow y).tsum_eq, mul_one]
 
 open Classical in
 /-- Star discrepancy of a finite list in the cube, using lower closed boxes. For `n = 0` the

@@ -9,8 +9,9 @@ import Mathlib.Analysis.InnerProductSpace.LaxMilgram
 
 Picard's range criterion, the generalized inverse, convergence under parameter selection,
 Tikhonov and discrepancy methods, and Landweber iteration. Tikhonov existence uses
-Mathlib's Lax--Milgram equivalence in the pivot Hilbert space. `K†` below denotes the
-Hilbert adjoint `K.adjoint`.
+Mathlib's Lax--Milgram equivalence in the pivot Hilbert space. Picard reconstruction uses
+Mathlib's summability criterion for orthogonal families. `K†` denotes the Hilbert adjoint
+`K.adjoint`.
 
 ## Main definitions
 
@@ -77,7 +78,46 @@ theorem exists_eq_image_iff_picard {ι : Type*}
     (∃ x, K x = y) ↔
       ((∀ v, K.adjoint v = 0 → inner ℝ y v = 0) ∧ Summable (fun i ↦ coeff i ^ 2) ∧
         K (∑' i, coeff i • e i) = y) := by
-  sorry
+  classical
+  intro coeff
+  refine ⟨?_, fun h ↦ ⟨_, h.2.2⟩⟩
+  rintro ⟨x, hx⟩
+  have hcoeff (i : ι) : coeff i = inner ℝ x (e i) := by
+    dsimp only [coeff]
+    rw [← hx, ← K.adjoint_inner_right, (hK i).2, real_inner_smul_right, mul_comm,
+      mul_div_cancel_right₀ _ (hσ i).ne']
+  have hperp (v : Y) (hv : K.adjoint v = 0) : inner ℝ y v = 0 := by
+    rw [← hx, ← K.adjoint_inner_right, hv, inner_zero_right]
+  have hs : Summable (fun i ↦ coeff i ^ 2) := by
+    simpa only [hcoeff, real_inner_comm x, Real.norm_eq_abs, sq_abs] using
+      he.inner_products_summable x
+  have hsum : Summable (fun i ↦ coeff i • e i) :=
+    (he.orthogonalFamily.summable_iff_norm_sq_summable coeff).mpr
+      (by simpa only [Real.norm_eq_abs, sq_abs] using hs)
+  let w := ∑' i, coeff i • e i
+  have hw (i : ι) : inner ℝ (g i) (K w) = inner ℝ y (g i) := by
+    have hmap := ((innerSL ℝ (g i)).comp K).map_tsum hsum
+    rw [ContinuousLinearMap.comp_apply, innerSL_apply_apply] at hmap
+    rw [hmap]
+    simp only [ContinuousLinearMap.comp_apply, innerSL_apply_apply, map_smul,
+      (fun j ↦ (hK j).1), orthonormal_iff_ite.mp hg,
+      smul_eq_mul, mul_ite, mul_one, mul_zero]
+    rw [tsum_eq_single i]
+    · simp only [eq_self, ite_true, coeff, div_mul_cancel₀ _ (hσ i).ne']
+    · intro j hj
+      simp only [Ne.symm hj, ite_false]
+  let v := y - K w
+  have hvinner (i : ι) : inner ℝ v (g i) = 0 := by
+    dsimp only [v]
+    rw [inner_sub_left, real_inner_comm (g i) (K w), hw, sub_self]
+  have hv := (hcomplete v).mp hvinner
+  have hzero : ‖v‖ ^ 2 = 0 := by
+    calc
+      ‖v‖ ^ 2 = inner ℝ (y - K w) v := (real_inner_self_eq_norm_sq v).symm
+      _ = 0 := by
+        rw [inner_sub_left, hperp v hv, ← K.adjoint_inner_right, hv, inner_zero_right, sub_zero]
+  have hn : ‖v‖ = 0 := by nlinarith only [hzero]
+  exact ⟨hperp, hs, (sub_eq_zero.mp (norm_eq_zero.mp hn)).symm⟩
 
 /-- The natural domain of the generalized inverse, allowing nonclosed range. -/
 def generalizedInverseDomain (K : X →L[ℝ] Y) : Submodule ℝ Y :=

@@ -6,19 +6,22 @@ public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 
 import Mathlib.Analysis.Calculus.ContDiff.Polynomial
 import Mathlib.Analysis.Calculus.Deriv.Polynomial
+import Mathlib.Analysis.Normed.Operator.Banach
 import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import Mathlib.MeasureTheory.Integral.IntervalIntegral.DistLEIntegral
 
 /-!
 # Calculus and analysis helpers
 
-Topic-free facts from one-variable calculus used by several files of the library: a
+An inverse perturbation estimate and topic-free facts from one-variable calculus:
 derivative bound along a segment, derivatives along an affine path, continuity from
 derivatives within a set, the generalized Rolle theorem, derivatives of polynomial
 evaluation, and the injectivity of the complex exponential on a horizontal strip.
 
 ## Main results
 
+* `NASC.bijective_and_norm_le_of_inverse_perturbation`: an inverse perturbation estimate
+  using Mathlib’s Neumann-series criterion.
 * `NASC.norm_sub_endpoints_le_half`: `‖f 1 - f 0‖ ≤ C / 2` when `‖f' t‖ ≤ C t` on `[0, 1]`.
 * `NASC.HasFDerivAt.hasDerivAt_comp_add_smul`: the derivative of `s ↦ f (x + s • d)`.
 * `NASC.continuousOn_of_forall_hasDerivWithinAt`: differentiability within a set gives
@@ -35,6 +38,46 @@ public section
 namespace NASC
 
 open Set Polynomial
+
+/-- An operator perturbed by less than the reciprocal of the inverse norm remains bijective.
+The quantitative lower bound uses the same bound on the relative perturbation. -/
+theorem bijective_and_norm_le_of_inverse_perturbation {𝕜 E F : Type*}
+    [NontriviallyNormedField 𝕜] [NormedAddCommGroup E] [NormedSpace 𝕜 E] [CompleteSpace E]
+    [NormedAddCommGroup F] [NormedSpace 𝕜 F]
+    (D : E ≃L[𝕜] F) (A : E →L[𝕜] F) {C q : ℝ}
+    (hC : ‖(D.symm : F →L[𝕜] E)‖ ≤ C) (hq : q < 1)
+    (hA : C * ‖A - (D : E →L[𝕜] F)‖ ≤ q) :
+    Function.Bijective A ∧ ∀ v, ‖v‖ ≤ C / (1 - q) * ‖A v‖ := by
+  let T := (D.symm : F →L[𝕜] E).comp ((D : E →L[𝕜] F) - A)
+  have hT : ‖T‖ ≤ q := by
+    calc
+      _ ≤ ‖(D.symm : F →L[𝕜] E)‖ * ‖(D : E →L[𝕜] F) - A‖ :=
+        ContinuousLinearMap.opNorm_comp_le _ _
+      _ ≤ C * ‖(D : E →L[𝕜] F) - A‖ := mul_le_mul_of_nonneg_right hC (norm_nonneg _)
+      _ ≤ q := by rw [norm_sub_rev]; exact hA
+  have hTapply (v : E) : (1 - T) v = D.symm (A v) := by
+    simp only [T, sub_apply, one_apply_eq_self,
+      ContinuousLinearMap.comp_apply, ContinuousLinearEquiv.coe_coe, map_sub,
+      ContinuousLinearEquiv.symm_apply_apply, sub_sub_cancel]
+  have hbij : Function.Bijective (1 - T : E →L[𝕜] E) :=
+    ContinuousLinearMap.isUnit_iff_bijective.mp (isUnit_one_sub_of_norm_lt_one (hT.trans_lt hq))
+  have heq : D ∘ (1 - T : E →L[𝕜] E) = A := by
+    ext v
+    rw [Function.comp_apply, hTapply, D.apply_symm_apply]
+  refine ⟨heq ▸ D.bijective.comp hbij, fun v ↦ ?_⟩
+  have hnorm : ‖v‖ ≤ C * ‖A v‖ + q * ‖v‖ := by
+    calc
+      ‖v‖ = ‖(1 - T) v + T v‖ := by
+        rw [sub_apply, one_apply_eq_self, sub_add_cancel]
+      _ ≤ ‖(1 - T) v‖ + ‖T v‖ := norm_add_le _ _
+      _ ≤ C * ‖A v‖ + q * ‖v‖ := by
+        rw [hTapply]
+        exact add_le_add
+          (((D.symm : F →L[𝕜] E).le_opNorm _).trans
+            (mul_le_mul_of_nonneg_right hC (norm_nonneg _)))
+          ((T.le_opNorm _).trans (mul_le_mul_of_nonneg_right hT (norm_nonneg _)))
+  rw [div_mul_eq_mul_div]
+  exact (le_div_iff₀ (sub_pos.mpr hq)).mpr (by linarith only [hnorm])
 
 /-- A linear bound for the derivative along a unit-interval path integrates to half its slope. -/
 theorem norm_sub_endpoints_le_half {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]

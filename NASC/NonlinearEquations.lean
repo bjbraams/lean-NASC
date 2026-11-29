@@ -12,7 +12,8 @@ import NASC.Support.Analysis
 Bisection, secant and Newton convergence (local quadratic convergence, Newton--Kantorovich,
 damped and inexact Newton), Gauss--Newton, tangent predictors, and forward and reverse mode
 algorithmic differentiation of register programs. See section 8 of the gap catalogue.
-The local error estimates use Mathlib's integrated derivative bound.
+The local error estimates use Mathlib's integrated derivative bound and Neumann-series
+invertibility criterion.
 
 ## Main definitions
 
@@ -175,6 +176,60 @@ theorem newtonStep_eq_sub_of_bijective {F : Type*} [NormedAddCommGroup F] [Norme
   have he := h.1 ((fderiv_sub_newtonStep h.2).trans hd.symm)
   rw [← he, sub_sub_cancel]
 
+/-- The local Newton error is the tangent-model error multiplied by the inverse derivative. -/
+private theorem norm_newtonStep_sub_le_of_derivative_lipschitz {f : E → E} {x z : E}
+    {C L R : ℝ} (hC : 0 ≤ C) (hz : f z = 0) (hx : x ∈ Metric.ball z R)
+    (hf : ∀ y ∈ Metric.ball z R, DifferentiableAt ℝ f y)
+    (hLip : ∀ y ∈ Metric.ball z R, ‖fderiv ℝ f y - fderiv ℝ f x‖ ≤ L * ‖y - x‖)
+    (hbij : Function.Bijective (fderiv ℝ f x))
+    (hinv : ∀ v, ‖v‖ ≤ (2 * C) * ‖fderiv ℝ f x v‖) :
+    ‖newtonStep f x - z‖ ≤ C * L * ‖x - z‖ ^ 2 := by
+  let d := z - x
+  let D := fderiv ℝ f x
+  let y := fun t : ℝ ↦ x + t • d
+  let e : ℝ → E := fun t ↦ f (y t) - f x - t • D d
+  have hmem (t : ℝ) (ht : t ∈ Icc (0 : ℝ) 1) : y t ∈ Metric.ball z R := by
+    have he : y t - z = (1 - t) • (x - z) := by
+      simp only [y, d, sub_smul, one_smul, smul_sub]
+      abel
+    rw [mem_ball_iff_norm, he, norm_smul, Real.norm_eq_abs, abs_of_nonneg (sub_nonneg.mpr ht.2)]
+    exact (mul_le_of_le_one_left (norm_nonneg _) (by linarith only [ht.1])).trans_lt
+      (mem_ball_iff_norm.mp hx)
+  have hderiv (t : ℝ) (ht : t ∈ Icc (0 : ℝ) 1) :
+      HasDerivAt e ((fderiv ℝ f (y t) - D) d) t := by
+    have h := HasFDerivAt.hasDerivAt_comp_add_smul (hf (y t) (hmem t ht)).hasFDerivAt
+    simpa only [e, y, sub_apply, one_smul, id_eq] using
+      (h.sub_const (f x)).fun_sub ((hasDerivAt_id t).smul_const (D d))
+  have herror : ‖e 1 - e 0‖ ≤ (L * ‖d‖ ^ 2) / 2 := by
+    apply norm_sub_endpoints_le_half hderiv
+    intro t ht
+    have h := hLip (y t) (hmem t ht)
+    have htd : y t - x = t • d := add_sub_cancel_left _ _
+    rw [htd, norm_smul, Real.norm_eq_abs, abs_of_nonneg ht.1] at h
+    calc
+      _ ≤ ‖fderiv ℝ f (y t) - D‖ * ‖d‖ := ContinuousLinearMap.le_opNorm _ _
+      _ ≤ (L * (t * ‖d‖)) * ‖d‖ := mul_le_mul_of_nonneg_right h (norm_nonneg _)
+      _ = _ := by ring
+  have hlinear : D (x - newtonStep f x) = f x := fderiv_sub_newtonStep hbij.2
+  have heq : e 1 - e 0 = D (newtonStep f x - z) := by
+    have hy : y 1 = z := by simp only [y, d, one_smul, add_sub_cancel]
+    have h₁ : e 1 = -f x - D d := by
+      dsimp only [e]
+      rw [hy, hz, zero_sub, one_smul]
+    have h₀ : e 0 = 0 := by simp only [e, y, zero_smul, add_zero, sub_self]
+    rw [map_sub] at hlinear
+    rw [h₁, h₀, sub_zero, ← hlinear]
+    simp only [d, map_sub]
+    abel
+  calc
+    _ ≤ (2 * C) * ‖D (newtonStep f x - z)‖ := hinv _
+    _ ≤ (2 * C) * ((L * ‖d‖ ^ 2) / 2) := mul_le_mul_of_nonneg_left
+      (heq ▸ herror) (mul_nonneg two_pos.le hC)
+    _ = _ := by
+      have hd : ‖d‖ = ‖x - z‖ := norm_sub_rev z x
+      rw [hd]
+      ring
+
 /-- **Gap 8.5.** Local quadratic Newton convergence on the guaranteed ball around a
 nondegenerate root, with uniform Lipschitz control of the derivative. -/
 theorem newtonStep_iterate_quadratic [CompleteSpace E] {f : E → E} {z x₀ : E} {C L R : ℝ}
@@ -188,7 +243,51 @@ theorem newtonStep_iterate_quadratic [CompleteSpace E] {f : E → E} {z x₀ : E
     let x := fun k ↦ (newtonStep f)^[k] x₀
     Tendsto x atTop (nhds z) ∧ ∀ k : ℕ, x k ∈ Metric.ball z (min R (1 / (2 * C * L))) ∧
       Function.Bijective (fderiv ℝ f (x k)) ∧ ‖x (k + 1) - z‖ ≤ C * L * ‖x k - z‖ ^ 2 := by
-  sorry
+  intro x
+  let r := min R (1 / (2 * C * L))
+  have hzR : z ∈ Metric.ball z R := Metric.mem_ball_self hR
+  have hlocal (y : E) (hy : y ∈ Metric.ball z r) :
+      Function.Bijective (fderiv ℝ f y) ∧
+      ‖newtonStep f y - z‖ ≤ C * L * ‖y - z‖ ^ 2 ∧
+      ‖newtonStep f y - z‖ ≤ (1 / 2) * ‖y - z‖ := by
+    have hyR : y ∈ Metric.ball z R := Metric.ball_subset_ball (min_le_left _ _) hy
+    have hclose := hLip y hyR z hzR
+    rw [hD.fderiv] at hclose
+    have hnear : C * L * ‖y - z‖ ≤ 1 / 2 := by
+      have hy' := (mem_ball_iff_norm.mp hy).le.trans (min_le_right R (1 / (2 * C * L)))
+      have h := (le_div_iff₀ (by positivity : 0 < 2 * C * L)).mp hy'
+      linarith only [h]
+    have hperturb : C * ‖fderiv ℝ f y - (D : E →L[ℝ] E)‖ ≤ 1 / 2 :=
+      (mul_le_mul_of_nonneg_left hclose hC.le).trans (by simpa only [mul_assoc] using hnear)
+    obtain ⟨hb, hi⟩ := bijective_and_norm_le_of_inverse_perturbation D (fderiv ℝ f y)
+      hCi (by norm_num) hperturb
+    have hbound := norm_newtonStep_sub_le_of_derivative_lipschitz hC.le hz hyR hf
+      (fun w hw ↦ hLip w hw y hyR) hb (by convert hi using 2; ring)
+    refine ⟨hb, hbound, hbound.trans ?_⟩
+    simpa only [pow_two, mul_assoc] using
+      mul_le_mul_of_nonneg_right hnear (norm_nonneg (y - z))
+  have hx_succ (k : ℕ) : x (k + 1) = newtonStep f (x k) := Function.iterate_succ_apply' ..
+  have hball (k : ℕ) : x k ∈ Metric.ball z r := by
+    induction k with
+    | zero => exact hx
+    | succ k ih =>
+      rw [hx_succ, mem_ball_iff_norm]
+      exact ((hlocal (x k) ih).2.2.trans (by linarith only [norm_nonneg (x k - z)])).trans_lt
+        (mem_ball_iff_norm.mp ih)
+  refine ⟨?_, fun k ↦ ⟨hball k, (hlocal (x k) (hball k)).1, hx_succ k ▸
+    (hlocal (x k) (hball k)).2.1⟩⟩
+  rw [tendsto_iff_norm_sub_tendsto_zero]
+  have hgeom (k : ℕ) : ‖x k - z‖ ≤ (1 / 2 : ℝ) ^ k * ‖x₀ - z‖ := by
+    induction k with
+    | zero => simp only [pow_zero, one_mul, x, Function.iterate_zero_apply, le_refl]
+    | succ k ih =>
+      rw [hx_succ, pow_succ']
+      exact ((hlocal (x k) (hball k)).2.2.trans
+        (mul_le_mul_of_nonneg_left ih (by norm_num))).trans_eq (by ring)
+  refine squeeze_zero (fun k ↦ norm_nonneg _) hgeom ?_
+  have hp : Tendsto (fun k : ℕ ↦ (1 / 2 : ℝ) ^ k) atTop (nhds 0) :=
+    tendsto_pow_atTop_nhds_zero_of_lt_one (by norm_num) (by norm_num)
+  simpa only [zero_mul] using hp.mul_const ‖x₀ - z‖
 
 /-- **Gap 8.6.** The Newton--Kantorovich majorant gives a root and a quantitative
 iteration bound. Continuity holds on the closed majorant ball, including in the critical case. -/
@@ -236,6 +335,43 @@ theorem eq_zero_of_mapClusterPt_dampedNewton {n : ℕ}
     (hz : MapClusterPt z atTop x) : f z = 0 := by
   sorry
 
+/-- The norm of one inexact Newton iterate is controlled by its linear solve error and
+the error of the tangent model. -/
+private theorem norm_add_sub_le_of_inexactNewton {f : E → E} {y z p : E}
+    (D : E →L[ℝ] E) {C K ε η : ℝ} (hC : 0 ≤ C) (hη : 0 ≤ η)
+    (hmodel : ‖f y - D (y - z)‖ ≤ ε * ‖y - z‖)
+    (hclose : ‖fderiv ℝ f y - D‖ ≤ ε)
+    (hinv : ∀ v, ‖v‖ ≤ (2 * C) * ‖fderiv ℝ f y v‖)
+    (hK : ‖D‖ + ε ≤ K) (hsolve : ‖f y + fderiv ℝ f y p‖ ≤ η * ‖f y‖) :
+    ‖y + p - z‖ ≤ (2 * C * (η * K + 2 * ε)) * ‖y - z‖ := by
+  let d := y - z
+  let A := fderiv ℝ f y
+  let u := f y - D d
+  let v := (D - A) d
+  let w := f y + A p
+  have hnorm : ‖f y‖ ≤ K * ‖d‖ := calc
+    _ = ‖u + D d‖ := by rw [sub_add_cancel]
+    _ ≤ ‖u‖ + ‖D d‖ := norm_add_le _ _
+    _ ≤ ε * ‖d‖ + ‖D‖ * ‖d‖ := add_le_add hmodel (D.le_opNorm _)
+    _ ≤ K * ‖d‖ := by
+      rw [← add_mul, add_comm ε]
+      exact mul_le_mul_of_nonneg_right hK (norm_nonneg _)
+  have hv : ‖v‖ ≤ ε * ‖d‖ :=
+    ((D - A).le_opNorm _).trans
+      (mul_le_mul_of_nonneg_right (by rwa [norm_sub_rev]) (norm_nonneg _))
+  have he : A (y + p - z) = w - u - v := by
+    simp only [w, u, v, d, map_add, map_sub, sub_apply]
+    abel
+  have hw : ‖w‖ ≤ η * (K * ‖d‖) := hsolve.trans (mul_le_mul_of_nonneg_left hnorm hη)
+  have hbound : ‖A (y + p - z)‖ ≤ (η * K + 2 * ε) * ‖d‖ := calc
+    _ = ‖w - u - v‖ := by rw [he]
+    _ ≤ (‖w‖ + ‖u‖) + ‖v‖ := (norm_sub_le _ _).trans
+      (add_le_add (norm_sub_le _ _) le_rfl)
+    _ ≤ (η * (K * ‖d‖) + ε * ‖d‖) + ε * ‖d‖ := add_le_add (add_le_add hw hmodel) hv
+    _ = _ := by ring
+  exact ((hinv _).trans (mul_le_mul_of_nonneg_left hbound (by positivity))).trans_eq
+    (by ring)
+
 /-- **Gap 8.9.** Inexact Newton iterates close to a nondegenerate zero converge with
 a uniform linear factor when their forcing terms are sufficiently small. The map is `C¹` on a
 neighbourhood of the zero. -/
@@ -247,7 +383,56 @@ theorem exists_inexactNewton_linear_bound [CompleteSpace E] {f : E → E} {z : E
       (∀ k, x (k + 1) = x k + p k ∧
         ‖f (x k) + fderiv ℝ f (x k) (p k)‖ ≤ η * ‖f (x k)‖) →
       ∀ k, ‖x (k + 1) - z‖ ≤ q * ‖x k - z‖ := by
-  sorry
+  let D := ContinuousLinearEquiv.ofBijective (fderiv ℝ f z)
+    (LinearMap.ker_eq_bot.mpr hD.1) (LinearMap.range_eq_top.mpr hD.2)
+  have hD' : (D : E →L[ℝ] E) = fderiv ℝ f z := ContinuousLinearEquiv.coe_ofBijective ..
+  let C := ‖(D.symm : E →L[ℝ] E)‖ + 1
+  let ε := 1 / (8 * C)
+  let K := ‖(D : E →L[ℝ] E)‖ + 1
+  let η := ε / K
+  have hC : 0 < C := by dsimp only [C]; positivity
+  have hK : 0 < K := by dsimp only [K]; positivity
+  have hε : 0 < ε := by dsimp only [ε]; positivity
+  have hη : 0 < η := div_pos hε hK
+  have hscale : C * ε = 1 / 8 := by dsimp only [ε]; field_simp
+  have hηK : η * K = ε := div_mul_cancel₀ _ hK.ne'
+  have hε₁ : ε ≤ 1 := by
+    have hC₁ : 1 ≤ C := by dsimp only [C]; linarith only [norm_nonneg (D.symm : E →L[ℝ] E)]
+    apply (div_le_iff₀ (mul_pos (by norm_num) hC)).mpr
+    linarith only [hC₁]
+  have hdiff : HasFDerivAt f (D : E →L[ℝ] E) z := hD' ▸
+    (hf.differentiableAt (by norm_num)).hasFDerivAt
+  have hmodel : ∀ᶠ y in nhds z, ‖f y - (D : E →L[ℝ] E) (y - z)‖ ≤ ε * ‖y - z‖ := by
+    simpa only [hz, sub_zero] using hdiff.isLittleO.bound hε
+  have ht : Tendsto (fun y ↦ ‖fderiv ℝ f y - (D : E →L[ℝ] E)‖) (nhds z) (nhds 0) := by
+    rw [hD']
+    simpa only [sub_self, norm_zero] using
+      ((hf.continuousAt_fderiv (by norm_num)).tendsto.sub
+        (tendsto_const_nhds (x := fderiv ℝ f z))).norm
+  have hclose := ((tendsto_order.1 ht).2 _ hε).mono fun _ h ↦ h.le
+  obtain ⟨δ, hδ, hb⟩ := Metric.eventually_nhds_iff_ball.mp (hmodel.and hclose)
+  refine ⟨δ, hδ, η, hη, 3 / 4, by norm_num, fun x p hx hstep ↦ ?_⟩
+  have hlocal (j : ℕ) (hj : x j ∈ Metric.ball z δ) :
+      ‖x (j + 1) - z‖ ≤ (3 / 4) * ‖x j - z‖ := by
+    obtain ⟨hm, hd⟩ := hb (x j) hj
+    have hc : ‖(D.symm : E →L[ℝ] E)‖ ≤ C := le_add_of_nonneg_right zero_le_one
+    have hp : C * ‖fderiv ℝ f (x j) - (D : E →L[ℝ] E)‖ ≤ 1 / 2 :=
+      (mul_le_mul_of_nonneg_left hd hC.le).trans (by rw [hscale]; norm_num)
+    have hinv := (bijective_and_norm_le_of_inverse_perturbation D (fderiv ℝ f (x j))
+      hc (by norm_num) hp).2
+    rw [(hstep j).1]
+    refine (norm_add_sub_le_of_inexactNewton (D : E →L[ℝ] E) hC.le hη.le hm hd
+      (by convert hinv using 2; ring) (add_le_add le_rfl hε₁) (hstep j).2).trans_eq ?_
+    rw [hηK]
+    linear_combination (6 * ‖x j - z‖) * hscale
+  have hstay (j : ℕ) : x j ∈ Metric.ball z δ := by
+    induction j with
+    | zero => exact hx
+    | succ j ih =>
+      rw [mem_ball_iff_norm]
+      exact ((hlocal j ih).trans (by linarith only [norm_nonneg (x j - z)])).trans_lt
+        (mem_ball_iff_norm.mp ih)
+  exact fun j ↦ hlocal j (hstay j)
 
 end Newton
 

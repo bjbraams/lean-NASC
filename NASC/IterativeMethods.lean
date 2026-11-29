@@ -302,7 +302,53 @@ theorem IsGMRESIterate.isLeast_residual_polynomial {𝕜 H : Type*} [RCLike 𝕜
     {b x₀ x : H} {k : ℕ} (h : IsGMRESIterate A b x₀ k x) :
     IsLeast {t : ℝ | ∃ p : 𝕜[X], p.natDegree ≤ k ∧ p.eval 0 = 1 ∧
       t = ‖(Polynomial.aeval A p) (b - A x₀)‖} ‖b - A x‖ := by
-  sorry
+  let r := b - A x₀
+  have hs (c : Fin k → 𝕜) :
+      (Polynomial.aeval A (∑ j : Fin k, Polynomial.monomial (j.val + 1) (c j))) r =
+      A (∑ j : Fin k, c j • (A ^ j.val) r) := by
+    simp only [map_sum, LinearMap.sum_apply, Polynomial.aeval_monomial, ← Algebra.smul_def,
+      LinearMap.smul_apply, pow_succ', mul_apply_eq_comp, map_smul]
+  obtain ⟨hx, hmin⟩ := isGMRESIterate_iff.mp h
+  rw [krylovSubmodule_def] at hx
+  obtain ⟨c, hc⟩ := (Submodule.mem_span_range_iff_exists_fun 𝕜).mp hx
+  let p : 𝕜[X] := 1 - ∑ j : Fin k, Polynomial.monomial (j.val + 1) (c j)
+  refine ⟨⟨p, ?_, ?_, ?_⟩, ?_⟩
+  · apply (Polynomial.natDegree_sub_le _ _).trans
+    rw [Polynomial.natDegree_one, zero_max]
+    exact Polynomial.natDegree_sum_le_of_forall_le _ _ fun i _ ↦
+      (Polynomial.natDegree_monomial_le _).trans (Nat.succ_le_of_lt i.isLt)
+  · have hp : (Polynomial.evalRingHom (0 : 𝕜)) p = 1 := by
+      have hp : p = 1 - ∑ j : Fin k, Polynomial.monomial (j.val + 1) (c j) := rfl
+      rw [hp, map_sub, map_one, map_sum]
+      simp
+    exact hp
+  · have hval : (Polynomial.aeval A p) r = b - A x := by
+      have hp : p = 1 - ∑ j : Fin k, Polynomial.monomial (j.val + 1) (c j) := rfl
+      have hap : (Polynomial.aeval A) p = (1 : H →ₗ[𝕜] H) -
+          (Polynomial.aeval A) (∑ j : Fin k, Polynomial.monomial (j.val + 1) (c j)) := by
+        rw [hp, map_sub, map_one]
+      rw [hap, LinearMap.sub_apply, one_apply_eq_self, hs, hc, map_sub]
+      exact sub_sub_sub_cancel_right _ _ _
+    exact congrArg norm hval.symm
+  · rintro _ ⟨q, hq, hq0, rfl⟩
+    let d (j : Fin k) := q.coeff (j.val + 1)
+    have hqsum : q = 1 + ∑ j : Fin k, Polynomial.monomial (j.val + 1) (d j) := by
+      have hqcoeff : q.coeff 0 = 1 := q.coeff_zero_eq_eval_zero.trans hq0
+      rw [q.as_sum_range_C_mul_X_pow' (Nat.lt_succ_of_le hq), Finset.sum_range_succ',
+        ← Fin.sum_univ_eq_sum_range, hqcoeff, pow_zero, mul_one, Polynomial.C_1, add_comm]
+      simp only [d, Polynomial.C_mul_X_pow_eq_monomial]
+    let y := x₀ - ∑ j : Fin k, d j • (A ^ j.val) r
+    have hy : y - x₀ ∈ krylovSubmodule A r k := by
+      dsimp only [y]
+      rw [sub_sub_cancel_left, krylovSubmodule_def]
+      exact Submodule.neg_mem _ ((Submodule.mem_span_range_iff_exists_fun 𝕜).mpr ⟨d, rfl⟩)
+    have hval : (Polynomial.aeval A q) r = b - A y := by
+      rw [hqsum, map_add, LinearMap.add_apply, map_one, one_apply_eq_self, hs]
+      dsimp only [r, y]
+      rw [map_sub, sub_sub_eq_add_sub]
+      abel
+    rw [hval]
+    exact hmin y hy
 
 /-- **Gap 5.15.** Every positive nonincreasing residual curve can occur with any
 prescribed nonzero characteristic roots. -/

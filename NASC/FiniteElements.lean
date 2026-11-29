@@ -7,6 +7,8 @@ public import TauCeti.Analysis.PDE.DirichletProblem
 public import TauCeti.Analysis.Sobolev.Wkp.Basic
 public import TauCeti.Analysis.Sobolev.LipschitzDomain.Trace.Frontier
 
+import TauCeti.RingTheory.MvPolynomial.PoincareLemma
+
 /-!
 # Sobolev estimates and finite element spaces
 
@@ -20,6 +22,9 @@ Dirichlet problem and bounded boundary trace use TauCeti's corresponding APIs
 
 Domains with a Lipschitz boundary live in `WithLp 2 (ℝ × E)`, the Euclidean product of a
 vertical axis and a finite-dimensional inner-product space `E`, as in TauCeti's trace theory.
+
+The polynomial exactness proof uses TauCeti's polynomial Poincaré lemma and homogeneous
+component identities.
 
 ## Main definitions
 
@@ -45,7 +50,7 @@ noncomputable section
 
 namespace NASC
 
-open MeasureTheory Set TopologicalSpace TauCeti
+open MeasureTheory Set MvPolynomial TopologicalSpace TauCeti
 open scoped ENNReal NNReal Matrix Interval Matrix.Norms.L2Operator
 
 /-- A fractional boundary seminorm to the power two, written as a nonnegative integral
@@ -173,7 +178,46 @@ theorem exists_raviartThomas_div_eq {K : Type*} [Field K] [CharZero K] {d k : �
     ∃ (v : Fin d → MvPolynomial (Fin d) K) (q : MvPolynomial (Fin d) K),
       (∀ i, (v i).totalDegree ≤ k) ∧ MvPolynomial.IsHomogeneous q k ∧
       (∑ i, MvPolynomial.pderiv i (v i + MvPolynomial.X i * q)) = p := by
-  sorry
+  classical
+  let q (j : ℕ) := ((d : K) + (j : K))⁻¹ • homogeneousComponent j p
+  have hq (j : ℕ) : (q j).IsHomogeneous j := by
+    rw [← mem_homogeneousSubmodule]
+    exact (homogeneousSubmodule (Fin d) K j).smul_mem _ (by
+      rw [mem_homogeneousSubmodule]; exact homogeneousComponent_isHomogeneous j p)
+  have hdiv (j : ℕ) : (∑ i : Fin d, pderiv i (X i * q j)) = homogeneousComponent j p := by
+    calc
+      _ = (∑ i : Fin d, (X i * pderiv i (q j) + q j)) := by
+        apply Finset.sum_congr rfl
+        intro i _
+        rw [Derivation.leibniz, pderiv_X_self, smul_eq_mul, smul_eq_mul, mul_one]
+      _ = j • q j + d • q j := by
+        rw [Finset.sum_add_distrib, (hq j).sum_X_mul_pderiv]
+        simp
+      _ = homogeneousComponent j p := by
+        have hj : (d : K) + (j : K) ≠ 0 := by
+          exact_mod_cast (by omega : d + j ≠ 0)
+        rw [← add_nsmul, ← Nat.cast_smul_eq_nsmul K, Nat.cast_add, add_comm (j : K)]
+        simp only [q, smul_smul, mul_inv_cancel₀ hj, one_smul]
+  let v (i : Fin d) := ∑ j ∈ Finset.range k, X i * q j
+  refine ⟨v, q k, ?_, hq k, ?_⟩
+  · intro i
+    apply totalDegree_finsetSum_le
+    intro j hj
+    calc
+      _ ≤ (X i : MvPolynomial (Fin d) K).totalDegree + (q j).totalDegree :=
+        totalDegree_mul _ _
+      _ ≤ k := by
+        rw [totalDegree_X]
+        have hqj := (hq j).totalDegree_le
+        have hjk := Finset.mem_range.mp hj
+        omega
+  have hpart (i : Fin d) : v i + X i * q k = ∑ j ∈ Finset.range (k + 1), X i * q j := by
+    rw [Finset.sum_range_succ]
+  simp only [hpart, map_sum]
+  rw [Finset.sum_comm]
+  simp_rw [hdiv]
+  -- TauCeti identifies the sum of homogeneous components up to any degree bound.
+  exact sum_homogeneousComponent_of_totalDegree_le hp
 
 /-- **Gap 18.21.** Continuous divergence inf-sup for the Stokes problem on a bounded,
 connected Lipschitz domain. The velocity is written componentwise in the zero-trace space. -/
@@ -200,6 +244,40 @@ theorem exists_gradient_of_curlFree_edgePolynomial {K : Type*} [Field K] [CharZe
     (hcurl : ∀ i j, MvPolynomial.pderiv i (u j + w j) = MvPolynomial.pderiv j (u i + w i)) :
     ∃ p : MvPolynomial (Fin 3) K, p.totalDegree ≤ k + 1 ∧
       ∀ i, MvPolynomial.pderiv i p = u i + w i := by
-  sorry
+  let P (i : Fin 3) := u i + w i
+  let W (i : Fin 3) := homogeneousComponent (k + 1) (w i)
+  have hcomp (i : Fin 3) : homogeneousComponent (k + 1) (P i) = W i := by
+    dsimp only [P, W]
+    rw [map_add, homogeneousComponent_eq_zero _ _ (Nat.lt_succ_of_le (hu i)), zero_add]
+  have hsymm (i j : Fin 3) : pderiv i (W j) = pderiv j (W i) := by
+    rw [← hcomp j, ← hcomp i, ← homogeneousComponent_pderiv, ← homogeneousComponent_pderiv]
+    exact congrArg (homogeneousComponent k) (hcurl i j)
+  have hradial : ∑ i : Fin 3, X i * W i = 0 := by
+    have h := congrArg (homogeneousComponent (k + 2)) hr
+    rw [map_sum, map_zero] at h
+    refine (Finset.sum_congr rfl fun i _ ↦ ?_).trans h
+    rw [mul_comm (X i) (w i), (isHomogeneous_X K i).homogeneousComponent_mul_right]
+    have hk : 1 ≤ k + 2 := by omega
+    rw [ite_eq_left hk, (by omega : k + 2 - 1 = k + 1), mul_comm]
+  have htop (j : Fin 3) : W j = 0 := by
+    have he := pderiv_sum_X_mul_of_isHomogeneous
+      (P := W) (homogeneousComponent_isHomogeneous (k + 1) (w j)) (hsymm j)
+    rw [hradial, map_zero, ← Nat.cast_smul_eq_nsmul K] at he
+    have hn : ((k + 1 + 1 : ℕ) : K) ≠ 0 := by exact_mod_cast (by omega : k + 1 + 1 ≠ 0)
+    exact (smul_eq_zero.mp he.symm).resolve_left hn
+  have hdeg (i : Fin 3) : (P i).totalDegree ≤ k := by
+    have hs : (P i).totalDegree ≤ k + 1 :=
+      (totalDegree_add _ _).trans (max_le ((hu i).trans (Nat.le_succ _)) (hw i))
+    by_contra! h
+    have hd : (P i).totalDegree = k + 1 := by omega
+    have hp : P i ≠ 0 := by
+      intro hp
+      simp only [hp, totalDegree_zero] at h
+      omega
+    exact homogeneousComponent_totalDegree_ne_zero _ hp (hd ▸ (hcomp i).trans (htop i))
+  -- Apply the polynomial Poincaré lemma after eliminating the top homogeneous part.
+  obtain ⟨p, hp, hpderiv⟩ := exists_pderiv_eq P
+    (fun i ↦ (mem_restrictTotalDegree _ _ _).2 (hdeg i)) (fun i j ↦ hcurl j i)
+  exact ⟨p, (mem_restrictTotalDegree _ _ _).1 hp, hpderiv⟩
 
 end NASC

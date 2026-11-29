@@ -5,11 +5,16 @@ public import Mathlib.Analysis.CStarAlgebra.Matrix
 public import Mathlib.LinearAlgebra.Matrix.Rank
 public import NASC.Support.GaussianMatrix
 
+import TauCeti.Analysis.InnerProductSpace.UnitarilyInvariantSeminorm.Frobenius
+import TauCeti.Analysis.Matrix.EuclideanLin
+import TauCeti.Analysis.OperatorIdeal.ApproximationNumber.EckartYoung
+
 /-!
 # Low-rank, randomized and tensor approximation
 
 Frobenius approximation, Gaussian sketches, tensor rank and unfoldings, and Taylor
-approximation of separated kernels. See gaps 6.8–6.16.
+approximation of separated kernels. The Frobenius approximation uses TauCeti's right singular
+basis and mixed-index inequality for approximation numbers. See gaps 6.8–6.16.
 
 ## Main definitions
 
@@ -18,7 +23,8 @@ approximation of separated kernels. See gaps 6.8–6.16.
 
 ## Main results
 
-* `NASC.isLeast_rankApproximation_frobenius_sq`: Eckart--Young in the Frobenius norm.
+* `NASC.exists_finrank_eq_sum_sq_norm_sub_projection_eq`,
+  `NASC.isLeast_rankApproximation_frobenius_sq`: Eckart--Young in the Frobenius norm.
 * `NASC.rangeFinder_error_le`: the deterministic range-finder bound.
 * `NASC.gaussianMatrixLaw_exists_distorted_pair_le`: the Gaussian Johnson--Lindenstrauss bound.
 * `NASC.isClosed_setOf_hasTensorRankLE_one`, `NASC.exists_borderRankTwo_not_rankTwo`:
@@ -37,6 +43,71 @@ namespace NASC
 open scoped Matrix Matrix.Norms.L2Operator ENNReal NNReal InnerProductSpace
 open MeasureTheory ProbabilityTheory Set
 
+/-- Squared Frobenius energy computed from entries or from an orthonormal source basis. -/
+private theorem sum_sq_norm_entries_eq_sum_sq_norm_apply {𝕜 : Type*} [RCLike 𝕜]
+    {m n : ℕ} {ι : Type*} [Fintype ι] (A : Matrix (Fin m) (Fin n) 𝕜)
+    (b : OrthonormalBasis ι 𝕜 (EuclideanSpace 𝕜 (Fin n))) :
+    ∑ i, ∑ j, ‖A i j‖ ^ 2 = ∑ j, ‖A.toEuclideanLin (b j)‖ ^ 2 := by
+  let e := EuclideanSpace.basisFun (Fin n) 𝕜
+  rw [← A.toEuclideanLin.sum_norm_apply_sq_eq_sum_norm_apply_sq e b, Finset.sum_comm]
+  refine Finset.sum_congr rfl fun j _ ↦ ?_
+  simp only [e, EuclideanSpace.basisFun_apply, EuclideanSpace.single, Matrix.toLpLin_apply,
+    PiLp.ofLp_single, Matrix.mulVec_single, MulOpposite.op_one, one_smul,
+    EuclideanSpace.norm_sq_eq, Matrix.col_apply]
+
+/-- Projecting the input onto the first right singular vectors realizes the squared Frobenius
+tail. The projection has rank `min n k` when the matrix has `n` columns. -/
+theorem exists_finrank_eq_sum_sq_norm_sub_projection_eq {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
+    (A : Matrix (Fin m) (Fin n) 𝕜) (k : ℕ) :
+    ∃ V : Submodule 𝕜 (EuclideanSpace 𝕜 (Fin n)), Module.finrank 𝕜 V = min n k ∧
+      let B := Matrix.toEuclideanLin.symm (A.toEuclideanLin.comp V.starProjection.toLinearMap)
+      ∑ i, ∑ j, ‖A i j - B i j‖ ^ 2 =
+        ∑ i ∈ Finset.Ico k (min m n), A.toEuclideanLin.singularValues i ^ 2 := by
+  classical
+  let T := A.toEuclideanLin
+  let b := T.rightSingularBasis
+  let V := b.spanIndices ↑({i | (i : ℕ) < k} : Finset (Fin (Module.finrank 𝕜
+    (EuclideanSpace 𝕜 (Fin n)))))
+  let P := V.starProjection.toLinearMap
+  let B := Matrix.toEuclideanLin.symm (T.comp P)
+  have hB : B.toEuclideanLin = T.comp P := Matrix.toEuclideanLin.apply_symm_apply _
+  refine ⟨V, ?_, ?_⟩
+  · dsimp only [V]
+    rw [b.finrank_spanIndices, Fin.card_filter_val_lt, finrank_euclideanSpace, Fintype.card_fin]
+  · have hvalue (i : Fin (Module.finrank 𝕜 (EuclideanSpace 𝕜 (Fin n)))) :
+        ‖(A - B).toEuclideanLin (b i)‖ ^ 2 =
+          if k ≤ i.val then T.singularValues i ^ 2 else 0 := by
+      have hAv : A.toEuclideanLin (b i) = T (b i) := rfl
+      rw [map_sub, LinearMap.sub_apply, hB, LinearMap.comp_apply, hAv]
+      by_cases hi : i.val < k
+      · have hmem : b i ∈ V := b.mem_spanIndices_of_mem (by simp [hi])
+        have hPi : P (b i) = b i := V.starProjection_eq_self_iff.mpr hmem
+        simp only [hPi, sub_self, norm_zero, zero_pow (by decide : 2 ≠ 0),
+          ite_eq_right (not_le.mpr hi)]
+      · have hmem : b i ∈ Vᗮ := by
+          dsimp only [V]
+          rw [b.orthogonal_spanIndices]
+          exact b.mem_spanIndices_of_mem (by simp [hi])
+        have hPi : P (b i) = 0 := V.starProjection_apply_eq_zero_iff.mpr hmem
+        simp only [hPi, map_zero, sub_zero, ite_eq_left (le_of_not_gt hi),
+          b, T.norm_apply_rightSingularBasis]
+    have henergy := sum_sq_norm_entries_eq_sum_sq_norm_apply (A - B) b
+    simp only [Matrix.sub_apply] at henergy
+    refine henergy.trans ?_
+    simp only [hvalue]
+    rw [Fin.sum_univ_eq_sum_range (fun i ↦ if k ≤ i then T.singularValues i ^ 2 else 0),
+      finrank_euclideanSpace, Fintype.card_fin, ← Finset.sum_filter]
+    refine Finset.sum_subset (fun i hi ↦ ?_) (fun i hi hin ↦ ?_) |>.symm
+    · rw [Finset.mem_Ico] at hi
+      exact Finset.mem_filter.mpr ⟨Finset.mem_range.mpr (hi.2.trans_le (min_le_right _ _)), hi.1⟩
+    · obtain ⟨hin', hki⟩ := Finset.mem_filter.mp hi
+      have hm : m ≤ i := by
+        have hn := Finset.mem_range.mp hin'
+        simp only [Finset.mem_Ico, hki, true_and, lt_min_iff, hn, and_true, not_lt] at hin
+        exact hin
+      rw [T.singularValues_of_finrank_le_right (by simpa [finrank_euclideanSpace] using hm)]
+      norm_num
+
 /-- **Gap 6.8.** Truncated singular expansion attains the Frobenius optimum. The statement
 uses squared Frobenius errors and zero-extended singular values. -/
 theorem isLeast_rankApproximation_frobenius_sq {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
@@ -44,7 +115,52 @@ theorem isLeast_rankApproximation_frobenius_sq {𝕜 : Type*} [RCLike 𝕜] {m n
     IsLeast {t : ℝ | ∃ B : Matrix (Fin m) (Fin n) 𝕜, B.rank ≤ k ∧
       t = ∑ i, ∑ j, ‖A i j - B i j‖ ^ 2}
       (∑ i ∈ Finset.Ico k (min m n), A.toEuclideanLin.singularValues i ^ 2) := by
-  sorry
+  classical
+  refine ⟨?_, ?_⟩
+  · obtain ⟨V, hV, hval⟩ := exists_finrank_eq_sum_sq_norm_sub_projection_eq A k
+    let B := Matrix.toEuclideanLin.symm (A.toEuclideanLin.comp V.starProjection.toLinearMap)
+    refine ⟨B, ?_, hval.symm⟩
+    have hB : B.toEuclideanLin = A.toEuclideanLin.comp V.starProjection.toLinearMap :=
+      Matrix.toEuclideanLin.apply_symm_apply _
+    rw [Matrix.rank_eq_finrank_range_toEuclideanLin, hB, LinearMap.range_comp,
+      V.range_starProjection]
+    exact (Submodule.finrank_map_le _ _).trans (hV.trans_le (min_le_right _ _))
+  · rintro _ ⟨B, hB, rfl⟩
+    let T := A.toEuclideanLin
+    let S := B.toEuclideanLin
+    let C := (A - B).toEuclideanLin
+    let clm := LinearMap.toContinuousLinearMap (𝕜 := 𝕜)
+      (E := EuclideanSpace 𝕜 (Fin n)) (F' := EuclideanSpace 𝕜 (Fin m))
+    have hsum : clm C + clm S = clm T := by
+      rw [← map_add]
+      congr 1
+      dsimp only [C, S, T]
+      rw [← map_add, sub_add_cancel]
+    have hv (i : ℕ) : T.singularValues (i + k) ≤ C.singularValues i := by
+      -- The mixed-index inequality for TauCeti's approximation numbers drops the rank-k term.
+      have hv := (clm C).singularValue_add_index_le (clm S) i k
+      rw [hsum] at hv
+      have hv' : T.singularValues (i + k) ≤ C.singularValues i + S.singularValues k := by
+        simpa only [NNReal.coe_add, ContinuousLinearMap.singularValue_eq_linearMap_singularValues,
+          clm, LinearMap.coe_toContinuousLinearMap] using NNReal.coe_le_coe.mpr hv
+      have hRank : Module.finrank 𝕜 S.range = B.rank :=
+        B.rank_eq_finrank_range_toEuclideanLin.symm
+      rwa [S.singularValues_eq_zero_iff_le_finrank_range.mpr (hRank.trans_le hB), add_zero] at hv'
+    rw [Finset.sum_Ico_eq_sum_range]
+    simp_rw [add_comm k]
+    calc
+      _ ≤ ∑ i ∈ Finset.range (min m n - k), C.singularValues i ^ 2 := by
+        refine Finset.sum_le_sum fun i _ ↦ ?_
+        exact pow_le_pow_left₀ (T.singularValues_nonneg _) (hv i) _
+      _ ≤ ∑ i ∈ Finset.range n, C.singularValues i ^ 2 := by
+        refine Finset.sum_le_sum_of_subset_of_nonneg (Finset.range_mono ?_) fun _ _ _ ↦ sq_nonneg _
+        exact (Nat.sub_le _ _).trans (min_le_right _ _)
+      _ = _ := by
+        have h := sum_sq_norm_entries_eq_sum_sq_norm_apply (A - B) C.rightSingularBasis
+        have hC : (A - B).toEuclideanLin = C := rfl
+        simp only [Matrix.sub_apply, hC, LinearMap.norm_apply_rightSingularBasis] at h
+        rw [h, Fin.sum_univ_eq_sum_range (fun i ↦ C.singularValues i ^ 2),
+          finrank_euclideanSpace, Fintype.card_fin]
 
 /-- **Gap 6.9.** Deterministic range-finder error for a square input (zero-padded if needed).
 The right inverse recovers the leading coordinates of the probe in the singular basis. -/

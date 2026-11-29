@@ -173,10 +173,161 @@ theorem eq_of_monic_polynomialMomentPair_eq_zero {μ : Measure ℝ}
   by_contra h
   exact (hμ.polynomialMomentPair_self_pos (sub_ne_zero.mpr h)).ne' hzero
 
+/-- A finite sum of polynomial evaluations can be integrated term by term in the
+moment pairing. -/
+theorem HasInfiniteMomentSupport.polynomialMomentPair_sum_left {μ : Measure ℝ}
+    (hμ : HasInfiniteMomentSupport μ) {ι : Type*} (s : Finset ι) (p : ι → ℝ[X]) (q : ℝ[X]) :
+    polynomialMomentPair μ (∑ i ∈ s, p i) q =
+      ∑ i ∈ s, polynomialMomentPair μ (p i) q := by
+  simp only [polynomialMomentPair_def, eval_finsetSum, Finset.sum_mul]
+  exact integral_finsetSum _ fun i _ ↦ hμ.integrable_eval_mul (p i) q
+
+/-- Subtracting the projection onto lower degrees from a monomial gives a monic
+polynomial orthogonal to all lower degrees. -/
+private theorem exists_monic_polynomialMomentPair_eq_zero {μ : Measure ℝ}
+    (hμ : HasInfiniteMomentSupport μ) (n : ℕ) :
+    ∃ p : ℝ[X], p.Monic ∧ p.natDegree = n ∧
+      ∀ q : ℝ[X], q.degree < n → polynomialMomentPair μ q p = 0 := by
+  classical
+  induction n using Nat.strong_induction_on with
+  | ind n ih =>
+    let p (i : ℕ) : ℝ[X] := if h : i < n then (ih i h).choose else 0
+    have hp (i : ℕ) (hi : i < n) :
+        (p i).Monic ∧ (p i).natDegree = i ∧
+          ∀ q : ℝ[X], q.degree < i → polynomialMomentPair μ q (p i) = 0 := by
+      simpa only [p, dite_eq_left hi] using (ih i hi).choose_spec
+    have hd (i : ℕ) (hi : i < n) : (p i).degree = i := by
+      rw [degree_eq_natDegree (hp i hi).1.ne_zero, (hp i hi).2.1]
+    have horth (i j : ℕ) (hi : i < n) (hj : j < n) (hij : i ≠ j) :
+        polynomialMomentPair μ (p i) (p j) = 0 := by
+      rcases lt_or_gt_of_ne hij with h | h
+      · exact (hp j hj).2.2 _ (by simpa only [hd i hi, Nat.cast_lt] using h)
+      · rw [polynomialMomentPair_comm]
+        exact (hp i hi).2.2 _ (by simpa only [hd j hj, Nat.cast_lt] using h)
+    let c (i : ℕ) := polynomialMomentPair μ (X ^ n) (p i) / polynomialMomentPair μ (p i) (p i)
+    let P := ∑ i ∈ Finset.range n, C (c i) * p i
+    have hP : P.degree < n := by
+      refine (degree_sum_le _ _).trans_lt ((Finset.sup_lt_iff (by simp)).2 fun i hi ↦ ?_)
+      have hi' := Finset.mem_range.mp hi
+      calc
+        (C (c i) * p i).degree ≤ 0 + (i : WithBot ℕ) :=
+          degree_mul_le_of_le degree_C_le (hd i hi').le
+        _ < n := by simpa only [zero_add, Nat.cast_lt] using hi'
+    let Q := X ^ n - P
+    have hQ : Q.Monic := monic_X_pow_sub hP
+    have hQD : Q.natDegree = n :=
+      natDegree_eq_of_degree_eq_some ((degree_sub_eq_left_of_degree_lt
+        ((degree_X_pow (R := ℝ) n).symm ▸ hP)).trans (degree_X_pow (R := ℝ) n))
+    use Q
+    refine ⟨hQ, hQD, ?_⟩
+    intro q hq
+    refine polynomialMomentPair_eq_zero_of_degree_lt hμ p Q q
+      (fun i hi ↦ ⟨(hp i hi).1, (hp i hi).2.1⟩) ?_ hq
+    intro i hi
+    rw [polynomialMomentPair_comm, hμ.polynomialMomentPair_sub_left,
+      hμ.polynomialMomentPair_sum_left, Finset.sum_eq_single_of_mem i (Finset.mem_range.mpr hi)]
+    · rw [polynomialMomentPair_C_mul_left, sub_eq_zero]
+      exact (div_mul_cancel₀ _ (hμ.polynomialMomentPair_self_pos (hp i hi).1.ne_zero).ne').symm
+    · intro j hj hji
+      rw [polynomialMomentPair_C_mul_left, horth j i (Finset.mem_range.mp hj) hi hji, mul_zero]
+
 /-- **Gap 12.1.** The sequence of monic orthogonal polynomials exists and is unique. -/
 theorem existsUnique_monicOrthogonal (μ : Measure ℝ) (hμ : HasInfiniteMomentSupport μ) :
     ∃! p : ℕ → ℝ[X], IsMonicOrthogonalSeq μ p := by
-  sorry
+  obtain ⟨p, hp⟩ := Classical.axiomOfChoice (exists_monic_polynomialMomentPair_eq_zero hμ)
+  have hseq : IsMonicOrthogonalSeq μ p := by
+    refine ⟨fun n ↦ ⟨(hp n).1, (hp n).2.1⟩, fun i j hij ↦ ?_⟩
+    rcases lt_or_gt_of_ne hij with h | h
+    · apply (hp j).2.2
+      rwa [degree_eq_natDegree (hp i).1.ne_zero, (hp i).2.1, Nat.cast_lt]
+    · rw [polynomialMomentPair_comm]
+      apply (hp i).2.2
+      rwa [degree_eq_natDegree (hp j).1.ne_zero, (hp j).2.1, Nat.cast_lt]
+  refine ⟨p, hseq, fun q hq ↦ funext fun n ↦ ?_⟩
+  exact eq_of_monic_polynomialMomentPair_eq_zero hμ (hq.1 n).1 (hp n).1 (hq.1 n).2
+    (hp n).2.1 (fun r hr ↦ polynomialMomentPair_eq_zero_of_degree_lt hμ q (q n) r
+      (fun i _ ↦ hq.1 i) (fun i hi ↦ hq.2 i n hi.ne) hr) (hp n).2.2
+
+/-- The moment pairing is additive in its first argument. -/
+theorem HasInfiniteMomentSupport.polynomialMomentPair_add_left {μ : Measure ℝ}
+    (hμ : HasInfiniteMomentSupport μ) (p q r : ℝ[X]) :
+    polynomialMomentPair μ (p + q) r =
+      polynomialMomentPair μ p r + polynomialMomentPair μ q r := by
+  simp only [polynomialMomentPair_def, eval_add, add_mul]
+  exact integral_add (hμ.integrable_eval_mul p r) (hμ.integrable_eval_mul q r)
+
+/-- Multiplication by the real coordinate is symmetric for the moment pairing. -/
+theorem polynomialMomentPair_X_mul_left (μ : Measure ℝ) (p q : ℝ[X]) :
+    polynomialMomentPair μ (X * p) q = polynomialMomentPair μ p (X * q) := by
+  simp only [polynomialMomentPair_def, eval_mul, eval_X, mul_assoc, mul_left_comm]
+
+/-- The degree of an element of a monic sequence is its index, also in the
+extended degree that distinguishes a zero polynomial. -/
+theorem IsMonicOrthogonalSeq.degree_eq {μ : Measure ℝ} {p : ℕ → ℝ[X]}
+    (hp : IsMonicOrthogonalSeq μ p) (n : ℕ) : (p n).degree = n := by
+  rw [degree_eq_natDegree (hp.1 n).1.ne_zero, (hp.1 n).2]
+
+/-- Every member of a monic orthogonal sequence is orthogonal to all lower-degree polynomials. -/
+theorem IsMonicOrthogonalSeq.polynomialMomentPair_eq_zero {μ : Measure ℝ}
+    (hμ : HasInfiniteMomentSupport μ) {p : ℕ → ℝ[X]} (hp : IsMonicOrthogonalSeq μ p)
+    {n : ℕ} {q : ℝ[X]} (hq : q.degree < n) : polynomialMomentPair μ q (p n) = 0 :=
+  polynomialMomentPair_eq_zero_of_degree_lt hμ p (p n) q (fun i _ ↦ hp.1 i)
+    (fun i hi ↦ hp.2 i n hi.ne) hq
+
+/-- Multiplying a member of a monic sequence by the coordinate raises the degree by one. -/
+private theorem degree_X_mul_monicOrthogonal {μ : Measure ℝ} {p : ℕ → ℝ[X]}
+    (hp : IsMonicOrthogonalSeq μ p) (n : ℕ) : (X * p n).degree = ((n + 1 : ℕ) : WithBot ℕ) := by
+  rw [degree_mul, degree_X, hp.degree_eq]
+  norm_cast
+  omega
+
+/-- The coefficient of the preceding polynomial in the coordinate multiplication
+identity is given by the ratio of consecutive squared norms. -/
+private theorem polynomialMomentPair_X_mul_next {μ : Measure ℝ}
+    (hμ : HasInfiniteMomentSupport μ) {p : ℕ → ℝ[X]} (hp : IsMonicOrthogonalSeq μ p)
+    (n : ℕ) :
+    polynomialMomentPair μ (X * p (n + 1)) (p n) =
+      polynomialMomentPair μ (p (n + 1)) (p (n + 1)) := by
+  have hm : (X * p n).Monic := monic_X.mul (hp.1 n).1
+  have hd : (X * p n).degree = (p (n + 1)).degree :=
+    (degree_X_mul_monicOrthogonal hp n).trans (hp.degree_eq (n + 1)).symm
+  have hlt : (X * p n - p (n + 1)).degree < ((n + 1 : ℕ) : WithBot ℕ) := by
+    rw [← hp.degree_eq (n + 1), ← hd]
+    exact degree_sub_lt_left hd hm.ne_zero (hm.trans (hp.1 (n + 1)).1.symm)
+  have hz := hp.polynomialMomentPair_eq_zero hμ hlt
+  rw [hμ.polynomialMomentPair_sub_left, sub_eq_zero] at hz
+  rw [polynomialMomentPair_X_mul_left, polynomialMomentPair_comm μ (p (n + 1)) (X * p n)]
+  exact hz
+
+/-- The first member of a monic orthogonal sequence is one, and subtracting the
+mean of the coordinate gives the linear member. -/
+private theorem monicOrthogonal_zero_one {μ : Measure ℝ} (hμ : HasInfiniteMomentSupport μ)
+    {p : ℕ → ℝ[X]} (hp : IsMonicOrthogonalSeq μ p) :
+    p 0 = 1 ∧ p 1 = X - C (polynomialMomentPair μ (X * p 0) (p 0) /
+      polynomialMomentPair μ (p 0) (p 0)) := by
+  have h₀ : p 0 = 1 := eq_one_of_monic_natDegree_zero (hp.1 0).1 (hp.1 0).2
+  let c := polynomialMomentPair μ (X * p 0) (p 0) / polynomialMomentPair μ (p 0) (p 0)
+  refine ⟨h₀, eq_of_monic_polynomialMomentPair_eq_zero hμ (hp.1 1).1 (monic_X_sub_C c)
+    (hp.1 1).2 (natDegree_X_sub_C c)
+    (fun q hq ↦ hp.polynomialMomentPair_eq_zero hμ hq) ?_⟩
+  intro q hq
+  apply polynomialMomentPair_eq_zero_of_degree_lt hμ p (X - C c) q (fun i _ ↦ hp.1 i) ?_ hq
+  intro i hi
+  obtain rfl : i = 0 := Nat.lt_one_iff.mp hi
+  rw [polynomialMomentPair_comm, hμ.polynomialMomentPair_sub_left]
+  have hC : C c = C c * p 0 := by simp only [h₀, mul_one]
+  have hX : X = X * p 0 := by simp only [h₀, mul_one]
+  rw [hC, hX, polynomialMomentPair_C_mul_left, sub_eq_zero]
+  exact (div_mul_cancel₀ _ (hμ.polynomialMomentPair_self_pos (hp.1 0).1.ne_zero).ne').symm
+
+/-- A constant multiple of a monic polynomial of lower degree stays below the
+degree cutoff, including when the multiple vanishes. -/
+private theorem degree_C_mul_monicOrthogonal_lt {μ : Measure ℝ} {p : ℕ → ℝ[X]}
+    (hp : IsMonicOrthogonalSeq μ p) {i n : ℕ} (h : i < n) (c : ℝ) :
+    (C c * p i).degree < n := by
+  calc
+    _ ≤ 0 + (i : WithBot ℕ) := degree_mul_le_of_le degree_C_le (hp.degree_eq i).le
+    _ < n := by simpa only [zero_add, Nat.cast_lt] using h
 
 /-- **Gap 12.2.** Multiplication by the coordinate yields the monic three-term
 recurrence with strictly positive lower recurrence coefficients. -/
@@ -185,7 +336,49 @@ theorem exists_monicOrthogonal_threeTerm (μ : Measure ℝ) (hμ : HasInfiniteMo
     ∃ a b : ℕ → ℝ, (∀ n, 0 < b (n + 1)) ∧ p 0 = 1 ∧
       p 1 = X - C (a 0) ∧
       ∀ n, p (n + 2) = (X - C (a (n + 1))) * p (n + 1) - C (b (n + 1)) * p n := by
-  sorry
+  let d (j : ℕ) := polynomialMomentPair μ (p j) (p j)
+  let a (j : ℕ) := polynomialMomentPair μ (X * p j) (p j) / d j
+  let b (j : ℕ) := d j / d (j - 1)
+  have hd (j : ℕ) : 0 < d j := hμ.polynomialMomentPair_self_pos (hp.1 j).1.ne_zero
+  have h₀₁ := monicOrthogonal_zero_one hμ hp
+  refine ⟨a, b, fun n ↦ div_pos (hd _) (hd _), h₀₁.1, h₀₁.2, fun n ↦ ?_⟩
+  let L := C (a (n + 1)) * p (n + 1) + C (b (n + 1)) * p n
+  let Q := X * p (n + 1) - L
+  have hL : L.degree < (X * p (n + 1)).degree := by
+    rw [degree_X_mul_monicOrthogonal hp]
+    exact (degree_add_le _ _).trans_lt (max_lt
+      (degree_C_mul_monicOrthogonal_lt hp (by omega) _)
+      (degree_C_mul_monicOrthogonal_lt hp (by omega) _))
+  have hQ : Q.Monic := (monic_X.mul (hp.1 (n + 1)).1).sub_of_left hL
+  have hQD : Q.natDegree = n + 2 := natDegree_eq_of_degree_eq_some
+    ((degree_sub_eq_left_of_degree_lt hL).trans (degree_X_mul_monicOrthogonal hp (n + 1)))
+  have hO (j : ℕ) (hj : j < n + 2) : polynomialMomentPair μ (p j) Q = 0 := by
+    rw [polynomialMomentPair_comm, hμ.polynomialMomentPair_sub_left,
+      hμ.polynomialMomentPair_add_left, polynomialMomentPair_C_mul_left,
+      polynomialMomentPair_C_mul_left]
+    by_cases h₁ : j = n + 1
+    · subst j
+      rw [hp.2 n (n + 1) (by omega), mul_zero, add_zero, sub_eq_zero]
+      exact (div_mul_cancel₀ _ (hd _).ne').symm
+    by_cases h₂ : j = n
+    · subst j
+      rw [hp.2 (n + 1) n (by omega), mul_zero, zero_add, sub_eq_zero,
+        polynomialMomentPair_X_mul_next hμ hp]
+      have hb : b (n + 1) = d (n + 1) / d n := by simp only [b, Nat.add_sub_cancel]
+      rw [hb, div_mul_cancel₀ _ (hd n).ne']
+    have hj' : j < n := by omega
+    have hX : polynomialMomentPair μ (X * p (n + 1)) (p j) = 0 := by
+      rw [polynomialMomentPair_X_mul_left, polynomialMomentPair_comm]
+      apply hp.polynomialMomentPair_eq_zero hμ
+      rw [degree_X_mul_monicOrthogonal hp, Nat.cast_lt]
+      omega
+    rw [hX, hp.2 (n + 1) j (by omega), hp.2 n j (by omega), mul_zero, mul_zero, add_zero, sub_zero]
+  have he : p (n + 2) = Q :=
+    eq_of_monic_polynomialMomentPair_eq_zero hμ (hp.1 (n + 2)).1 hQ (hp.1 (n + 2)).2 hQD
+      (fun q hq ↦ hp.polynomialMomentPair_eq_zero hμ hq)
+      (fun q hq ↦ polynomialMomentPair_eq_zero_of_degree_lt hμ p Q q (fun j _ ↦ hp.1 j) hO hq)
+  rw [he]
+  simp only [Q, L, sub_mul, sub_sub]
 
 /-- **Gap 12.2.** Favard's theorem realizes positive recurrence coefficients
 by orthogonality for a probability measure with infinite moment support. -/
@@ -212,7 +405,46 @@ theorem monicOrthogonal_roots_mem_Ioo (μ : Measure ℝ)
     (hμ : HasInfiniteMomentSupport μ) (p : ℕ → ℝ[X]) (hp : IsMonicOrthogonalSeq μ p)
     {a b : ℝ} (hI : ∀ᵐ x ∂μ, x ∈ Icc a b) (n : ℕ) :
     ∀ x ∈ (p n).roots, x ∈ Ioo a b := by
-  sorry
+  classical
+  intro r hr
+  have hpne := (hp.1 n).1.ne_zero
+  obtain ⟨q, hq⟩ := dvd_iff_isRoot.mpr (isRoot_of_mem_roots hr)
+  have hqne : q ≠ 0 := by
+    intro h
+    exact hpne (by simp only [hq, h, mul_zero])
+  have hdegree : n = 1 + q.natDegree := by
+    rw [← (hp.1 n).2, hq, natDegree_mul (X_sub_C_ne_zero r) hqne, natDegree_X_sub_C]
+  have hqd : q.degree < n := by
+    rw [degree_eq_natDegree hqne, Nat.cast_lt]
+    omega
+  have horth := polynomialMomentPair_eq_zero_of_degree_lt hμ p (p n) q
+    (fun j _ ↦ hp.1 j) (fun j hj ↦ hp.2 j n hj.ne) hqd
+  let g (t : ℝ) := (t - r) * (q.eval t) ^ 2
+  have hg (t : ℝ) : q.eval t * (p n).eval t = g t := by
+    simp only [hq, eval_mul, eval_sub, eval_X, eval_C, pow_two, g]
+    ac_rfl
+  have hgi : Integrable g μ := (hμ.integrable_eval_mul q (p n)).congr (.of_forall hg)
+  have hgz : (∫ t, g t ∂μ) = 0 := by simpa only [polynomialMomentPair_def, hg] using horth
+  by_contra hR
+  have hg_ae : g =ᵐ[μ] 0 := by
+    simp only [mem_Ioo, not_and_or, not_lt] at hR
+    rcases hR with h | h
+    · have hpos : 0 ≤ᵐ[μ] g := hI.mono fun t ht ↦
+        mul_nonneg (sub_nonneg.mpr (h.trans ht.1)) (sq_nonneg _)
+      exact (integral_eq_zero_iff_of_nonneg_ae hpos hgi).mp hgz
+    · have hpos : 0 ≤ᵐ[μ] fun t ↦ -g t := hI.mono fun t ht ↦ by
+        dsimp only [Pi.zero_apply, g]
+        rw [← neg_mul, neg_sub]
+        exact mul_nonneg (sub_nonneg.mpr (ht.2.trans h)) (sq_nonneg _)
+      have h0 := (integral_eq_zero_iff_of_nonneg_ae hpos hgi.neg).mp
+        (by rw [integral_neg, hgz, neg_zero])
+      exact h0.mono fun t ht ↦ neg_eq_zero.mp ht
+  apply hμ.2 (insert r q.roots.toFinset)
+  filter_upwards [hg_ae] with t ht
+  rcases mul_eq_zero.mp ht with hh | hh
+  · exact Finset.mem_insert.mpr (Or.inl (sub_eq_zero.mp hh))
+  · exact Finset.mem_insert_of_mem (Multiset.mem_toFinset.mpr
+      (mem_roots hqne |>.mpr (sq_eq_zero_iff.mp hh)))
 
 /-- The symmetric Jacobi matrix associated with the monic three-term recurrence. -/
 def jacobiMatrix (a b : ℕ → ℝ) (n : ℕ) : Matrix (Fin n) (Fin n) ℝ :=
@@ -233,13 +465,31 @@ theorem jacobiMatrix_apply (a b : ℕ → ℝ) (n : ℕ) (i j : Fin n) :
         else if j.val + 1 = i.val then Real.sqrt (b i.val) else 0 := by
   rw [jacobiMatrix_eq_symmTridiagonal, symmTridiagonal_apply]
 
+/-- The Jacobi characteristic matrix is tridiagonal over the polynomial ring. -/
+theorem jacobiMatrix_charmatrix_eq (a b : ℕ → ℝ) (n : ℕ) :
+    (jacobiMatrix a b n).charmatrix =
+      symmTridiagonal (fun k ↦ X - C (a k)) (fun k ↦ -C (Real.sqrt (b k))) n := by
+  ext i j
+  by_cases hij : i = j
+  · subst j
+    simp only [Matrix.charmatrix_apply_eq, jacobiMatrix_apply, symmTridiagonal_apply, ite_true]
+  · rw [Matrix.charmatrix_apply_ne _ _ _ hij]
+    simp only [jacobiMatrix_apply, symmTridiagonal_apply, ite_eq_right hij]
+    split_ifs <;> simp only [map_zero, neg_zero]
+
 /-- **Gap 12.4.** Determinants of successive Jacobi sections satisfy the given
 three-term recurrence. -/
 theorem charpoly_jacobiMatrix_eq (a b : ℕ → ℝ) (p : ℕ → ℝ[X])
     (hb : ∀ i, 0 ≤ b (i + 1)) (h₀ : p 0 = 1) (h₁ : p 1 = X - C (a 0))
     (hp : ∀ n, p (n + 2) = (X - C (a (n + 1))) * p (n + 1) - C (b (n + 1)) * p n)
     (n : ℕ) : (jacobiMatrix a b n).charpoly = p n := by
-  sorry
+  simp only [Matrix.charpoly, jacobiMatrix_charmatrix_eq]
+  induction n using Nat.twoStepInduction with
+  | zero => simpa only [Matrix.det_fin_zero] using h₀.symm
+  | one =>
+    simpa only [Matrix.det_fin_one, symmTridiagonal_apply, ite_true, Fin.val_zero] using h₁.symm
+  | more n hi hj =>
+    rw [det_symmTridiagonal_succ_succ, hp, hi, hj, neg_sq, ← map_pow, Real.sq_sqrt (hb n)]
 
 /-- An $n$-node formula with distinct nodes that is exact through degree $2n-1$. -/
 def IsGaussRule {n : ℕ} (μ : Measure ℝ) (x w : Fin n → ℝ) : Prop :=

@@ -132,13 +132,98 @@ theorem isWolfeStep_iff {f : H → ℝ} {x p : H} {c₁ c₂ a : ℝ} :
 
 /-- **Gap 9.3.** Zoutendijk's summability bound for a sequence of Wolfe steps. -/
 theorem summable_wolfe_gradient_sq {f : H → ℝ} (x p : ℕ → H) (a : ℕ → ℝ)
-    {c₁ c₂ : ℝ} (h₁ : 0 < c₁) (h₁₂ : c₁ < c₂) (h₂ : c₂ < 1)
-    (hf : Differentiable ℝ f) (hbd : BddBelow (range f))
+    {c₁ c₂ : ℝ} (h₁ : 0 < c₁) (_h₁₂ : c₁ < c₂) (h₂ : c₂ < 1)
+    (_hf : Differentiable ℝ f) (hbd : BddBelow (range f))
     (hLip : ∃ L, LipschitzWith L (gradient f))
     (hdescent : ∀ k, inner ℝ (gradient f (x k)) (p k) < 0)
     (hstep : ∀ k, x (k + 1) = x k + a k • p k ∧ IsWolfeStep f (x k) (p k) c₁ c₂ (a k)) :
     Summable (fun k ↦ (inner ℝ (gradient f (x k)) (p k) / ‖p k‖) ^ 2) := by
-  sorry
+  -- Gap 9.3 gives differentiability and the usual ordering of Wolfe parameters.
+  -- Once the steps and gradients are given, the estimates use only the two Wolfe inequalities.
+  obtain ⟨L, hL⟩ := hLip
+  obtain ⟨m, hm⟩ := hbd
+  let g := fun k ↦ inner ℝ (gradient f (x k)) (p k)
+  let C := (L : ℝ) / (c₁ * (1 - c₂))
+  have hc : 0 < c₁ * (1 - c₂) := mul_pos h₁ (sub_pos.mpr h₂)
+  have hC : 0 ≤ C := div_nonneg L.coe_nonneg hc.le
+  have hbound (k : ℕ) : (g k / ‖p k‖) ^ 2 ≤ C * (f (x k) - f (x (k + 1))) := by
+    obtain ⟨hx, ha, hdec, hcurv⟩ := hstep k
+    rw [← hx] at hdec hcurv
+    have hdist := hL.dist_le_mul (x (k + 1)) (x k)
+    rw [dist_eq_norm, dist_eq_norm, hx, add_sub_cancel_left, norm_smul, Real.norm_eq_abs,
+      abs_of_pos ha] at hdist
+    rw [← hx] at hdist
+    have hfdr : (1 - c₂) * (-g k) ≤ (L : ℝ) * a k * ‖p k‖ ^ 2 := calc
+      _ ≤ inner ℝ (gradient f (x (k + 1)) - gradient f (x k)) (p k) := by
+        rw [inner_sub_left]
+        dsimp only [g]
+        linarith only [hcurv]
+      _ ≤ ‖gradient f (x (k + 1)) - gradient f (x k)‖ * ‖p k‖ := real_inner_le_norm _ _
+      _ ≤ ((L : ℝ) * (a k * ‖p k‖)) * ‖p k‖ :=
+        mul_le_mul_of_nonneg_right hdist (norm_nonneg _)
+      _ = _ := by ring
+    have hfp : c₁ * a k * (-g k) ≤ f (x k) - f (x (k + 1)) := by
+      dsimp only [g]
+      linarith only [hdec]
+    have hp : 0 < ‖p k‖ := norm_pos_iff.mpr fun hp ↦ by
+      have h := hdescent k
+      rw [hp, inner_zero_right] at h
+      exact lt_irrefl _ h
+    dsimp only [C]
+    rw [div_pow, div_le_iff₀ (pow_pos hp 2), mul_assoc, div_mul_eq_mul_div, le_div_iff₀ hc]
+    have hleft := mul_le_mul_of_nonneg_left hfdr
+      (mul_nonneg h₁.le (neg_nonneg.mpr (hdescent k).le))
+    have hright := mul_le_mul_of_nonneg_left hfp (mul_nonneg L.coe_nonneg (sq_nonneg ‖p k‖))
+    nlinarith only [hleft, hright]
+  refine summable_of_sum_range_le (c := C * (f (x 0) - m)) (fun _ ↦ sq_nonneg _) fun n ↦ ?_
+  calc
+    _ ≤ ∑ k ∈ Finset.range n, C * (f (x k) - f (x (k + 1))) :=
+      Finset.sum_le_sum fun k _ ↦ hbound k
+    _ = C * (f (x 0) - f (x n)) := by
+      rw [← Finset.mul_sum, Finset.sum_range_sub' (fun k ↦ f (x k))]
+    _ ≤ C * (f (x 0) - m) :=
+      mul_le_mul_of_nonneg_left (sub_le_sub_left (hm (mem_range_self (x n))) _) hC
+
+/-- The two Dennis–Moré ratios have equivalent limits once the tangent-model error is
+negligible and the step length is compared to the two successive errors. -/
+private theorem tendsto_dennisMore_ratios_iff
+    (u v w r m : ℕ → ℝ) {C A : ℝ} (hC : 0 < C) (hA : 0 ≤ A)
+    (hu : ∀ k, 0 < u k) (hw : ∀ k, 0 < w k)
+    (hv : ∀ k, 0 ≤ v k) (hr : ∀ k, 0 ≤ r k) (hm : ∀ k, 0 ≤ m k)
+    (hprev : ∀ k, u k ≤ v k + w k) (hstep : ∀ k, w k ≤ u k + v k)
+    (hforward : ∀ k, r k ≤ A * v k + m k) (hreverse : ∀ k, v k ≤ C * (r k + m k))
+    (hM : Tendsto (fun k ↦ m k / u k) atTop (nhds 0)) :
+    Tendsto (fun k ↦ v k / u k) atTop (nhds 0) ↔
+      Tendsto (fun k ↦ r k / w k) atTop (nhds 0) := by
+  constructor
+  · intro h
+    have hlim : Tendsto (fun k ↦ 2 * (A * (v k / u k) + m k / u k)) atTop (nhds 0) := by
+      simpa only [mul_zero, add_zero] using ((h.const_mul A).add hM).const_mul 2
+    refine squeeze_zero' (Eventually.of_forall fun k ↦ div_nonneg (hr k) (hw k).le) ?_ hlim
+    filter_upwards [(tendsto_order.1 h).2 _ (by norm_num : 0 < (1 / 2 : ℝ))] with k hk
+    have hhalf := (div_lt_iff₀ (hu k)).mp hk
+    have hden : u k ≤ 2 * w k := by linarith only [hprev k, hhalf]
+    have hscale := mul_le_mul_of_nonneg_right hden
+      (add_nonneg (mul_nonneg hA (div_nonneg (hv k) (hu k).le)) (div_nonneg (hm k) (hu k).le))
+    rw [mul_add, ← mul_assoc, mul_comm (u k) A, mul_assoc A, mul_div_cancel₀ _ (hu k).ne',
+      mul_div_cancel₀ _ (hu k).ne'] at hscale
+    apply (div_le_iff₀ (hw k)).mpr
+    exact (hforward k).trans (hscale.trans_eq (by ring))
+  · intro h
+    have hlim : Tendsto (fun k ↦ 2 * C * (r k / w k + m k / u k)) atTop (nhds 0) := by
+      simpa only [add_zero, mul_zero] using (h.add hM).const_mul (2 * C)
+    refine squeeze_zero' (Eventually.of_forall fun k ↦ div_nonneg (hv k) (hu k).le) ?_ hlim
+    have hδ : (0 : ℝ) < (1 / 2) / C := div_pos (by norm_num) hC
+    filter_upwards [(tendsto_order.1 h).2 _ hδ] with k hk
+    have hhalf := (lt_div_iff₀ hC).mp hk
+    have hscaled := mul_le_mul_of_nonneg_left (hstep k) (div_nonneg (hr k) (hw k).le)
+    rw [div_mul_cancel₀ _ (hw k).ne'] at hscaled
+    have hb := mul_le_mul_of_nonneg_left (add_le_add hscaled (le_refl (m k))) hC.le
+    have hvbound := (hreverse k).trans hb
+    have hm' : m k / u k * u k = m k := div_mul_cancel₀ _ (hu k).ne'
+    have hd := mul_le_mul_of_nonneg_right hhalf.le (hv k)
+    apply (div_le_iff₀ (hu k)).mpr
+    nlinarith only [hvbound, congrArg (C * ·) hm', hd]
 
 /-- **Gap 9.5.** Dennis--Moré characterization of superlinear convergence for a
 quasi-Newton recurrence near a zero of the gradient. The model operators `B k` need not be
@@ -151,7 +236,55 @@ theorem tendsto_error_ratio_iff_dennisMore {f : H → ℝ} (hf : ContDiff ℝ 2 
     Tendsto (fun k ↦ ‖x (k + 1) - z‖ / ‖x k - z‖) atTop (nhds 0) ↔
       Tendsto (fun k ↦ ‖B k (p k) - fderiv ℝ (gradient f) z (p k)‖ / ‖p k‖)
         atTop (nhds 0) := by
-  sorry
+  let A := fderiv ℝ (gradient f) z
+  let D := ContinuousLinearEquiv.ofBijective A
+    (LinearMap.ker_eq_bot.mpr hH.1) (LinearMap.range_eq_top.mpr hH.2)
+  have hD : (D : H →L[ℝ] H) = A := ContinuousLinearEquiv.coe_ofBijective ..
+  let C := ‖(D.symm : H →L[ℝ] H)‖ + 1
+  have hC : 0 < C := by dsimp only [C]; positivity
+  let d := fun k ↦ x k - z
+  let e := fun k ↦ x (k + 1) - z
+  let m := fun k ↦ gradient f (x k) - A (d k)
+  let R := fun k ↦ B k (p k) - A (p k)
+  have hgrad : ContDiff ℝ 1 (gradient f) := by
+    have heq : gradient f = (InnerProductSpace.toDual ℝ H).symm ∘ fderiv ℝ f := rfl
+    rw [heq]
+    exact (InnerProductSpace.toDual ℝ H).symm.toContinuousLinearEquiv.contDiff.comp
+      (hf.fderiv_right (by norm_num : (1 : WithTop ℕ∞) + 1 ≤ 2))
+  have hderiv := (hgrad.differentiable (by norm_num) z).hasFDerivAt
+  have hm : Tendsto (fun k ↦ ‖m k‖ / ‖d k‖) atTop (nhds 0) := by
+    have h := (hderiv.isLittleO.comp_tendsto hlim).norm_norm
+    have h' := (Asymptotics.isLittleO_iff_tendsto (fun k hk ↦
+      (hne k).1 (sub_eq_zero.mp (norm_eq_zero.mp hk)) |>.elim)).mp h
+    simpa only [m, d, A, Function.comp_apply, hz, sub_zero] using h'
+  have hstep' (k : ℕ) : p k = e k - d k := by
+    dsimp only [e, d]
+    rw [(hstep k).1]
+    abel
+  have herror (k : ℕ) : R k = -(A (e k) + m k) := by
+    simp only [R, m, d, e, (hstep k).1, (hstep k).2, map_sub, map_add]
+    abel
+  have hforward (k : ℕ) : ‖R k‖ ≤ ‖A‖ * ‖e k‖ + ‖m k‖ := by
+    rw [herror, norm_neg]
+    exact (norm_add_le _ _).trans (add_le_add (A.le_opNorm _) le_rfl)
+  have hreverse (k : ℕ) : ‖e k‖ ≤ C * (‖R k‖ + ‖m k‖) := by
+    have hsum : A (e k) = -(R k + m k) := by rw [herror]; abel
+    have h := (D.symm : H →L[ℝ] H).le_opNorm (A (e k))
+    have he : (D.symm : H →L[ℝ] H) (A (e k)) = e k := by
+      rw [← hD, ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.coe_coe, D.symm_apply_apply]
+    rw [he, hsum, norm_neg] at h
+    exact h.trans (mul_le_mul (le_add_of_nonneg_right zero_le_one) (norm_add_le _ _)
+      (norm_nonneg _) (by positivity))
+  refine tendsto_dennisMore_ratios_iff (fun k ↦ ‖d k‖) (fun k ↦ ‖e k‖) (fun k ↦ ‖p k‖)
+    (fun k ↦ ‖R k‖) (fun k ↦ ‖m k‖) hC (norm_nonneg A)
+    (fun k ↦ norm_pos_iff.mpr (sub_ne_zero.mpr (hne k).1))
+    (fun k ↦ norm_pos_iff.mpr (hne k).2) (fun _ ↦ norm_nonneg _)
+    (fun _ ↦ norm_nonneg _) (fun _ ↦ norm_nonneg _) ?_ ?_ hforward hreverse hm
+  · intro k
+    have heq : d k = e k - p k := by rw [hstep']; abel
+    conv_lhs => rw [heq]
+    exact norm_sub_le _ _
+  · exact fun k ↦ by rw [hstep', add_comm]; exact norm_sub_le _ _
 
 /-- A Lipschitz gradient gives a quadratic bound on the affine model error. -/
 theorem abs_gradientModel_error_le {f : H → ℝ} (hf : Differentiable ℝ f)

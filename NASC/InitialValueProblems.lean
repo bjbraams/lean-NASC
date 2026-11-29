@@ -68,6 +68,23 @@ theorem exists_eulerPolygon_uniform_limit {E : Type*}
           ‖u s - (y i.castSucc + (s - t i.castSucc) • f (t i.castSucc) (y i.castSucc))‖ ≤ ε := by
   sorry
 
+/-- A one-step error bound propagates across one nonnegative increment of the exponential
+comparison bound. The offset is the ratio of the local error coefficient to the growth rate. -/
+theorem step_error_le_exponential {e e' B a d a' : ℝ}
+    (hB : 0 ≤ B) (hd : 0 ≤ d) (he : e ≤ B * (Real.exp a - 1))
+    (hstep : e' ≤ (1 + d) * e + d * B) (ha' : a' = a + d) :
+    e' ≤ B * (Real.exp a' - 1) := by
+  have hrec : e' + B ≤ (1 + d) * (e + B) := by linarith only [hstep]
+  have hshift : e + B ≤ B * Real.exp a := by linarith only [he]
+  have hbound : e' + B ≤ B * Real.exp a' := calc
+    _ ≤ (1 + d) * (e + B) := hrec
+    _ ≤ (1 + d) * (B * Real.exp a) := mul_le_mul_of_nonneg_left hshift (by positivity)
+    _ ≤ Real.exp d * (B * Real.exp a) :=
+      mul_le_mul_of_nonneg_right (by simpa only [add_comm] using Real.add_one_le_exp d)
+        (mul_nonneg hB (Real.exp_pos _).le)
+    _ = _ := by rw [ha', Real.exp_add]; ring
+  linarith only [hbound]
+
 /-- **Gap 14.4.** An order-$p$ local defect and a Lipschitz increment function give the
 variable-step one-step convergence bound. (For `n > 0` the step hypotheses force `0 < h` and
 `0 ≤ C`; for `n = 0` both sides vanish.) -/
@@ -83,7 +100,52 @@ theorem oneStep_final_error_le {E : Type*} [NormedAddCommGroup E] [NormedSpace �
     (hLip : ∀ t x z d, ‖Φ t x d - Φ t z d‖ ≤ L * ‖x - z‖) :
     ‖u (t (Fin.last n)) - y (Fin.last n)‖ ≤
       h ^ p * (C / L) * (Real.exp (L * (t (Fin.last n) - t 0)) - 1) := by
-  sorry
+  by_cases hn : n = 0
+  · subst n
+    simp only [Fin.last_zero, h₀, sub_self, norm_zero, mul_zero, Real.exp_zero, le_refl]
+  have hd (i : Fin n) : 0 < t i.succ - t i.castSucc :=
+    sub_pos.mpr (ht Fin.castSucc_lt_succ)
+  let i₀ : Fin n := ⟨0, Nat.pos_of_ne_zero hn⟩
+  have hh : 0 < h := (hd i₀).trans_le (hstep i₀).1
+  have hC : 0 ≤ C := nonneg_of_mul_nonneg_left
+    ((norm_nonneg _).trans (hstep i₀).2.2) (pow_pos (hd i₀) _)
+  let B := h ^ p * (C / L)
+  have hB : 0 ≤ B := mul_nonneg (pow_nonneg hh.le _) (div_nonneg hC hL.le)
+  let e (i : Fin (n + 1)) := ‖u (t i) - y i‖
+  have he : ∀ i, e i ≤ B * (Real.exp (L * (t i - t 0)) - 1) := by
+    refine Fin.induction ?_ (fun i ih ↦ ?_)
+    · simp only [e, h₀, sub_self, norm_zero, mul_zero, Real.exp_zero, sub_self, le_refl]
+    let d := t i.succ - t i.castSucc
+    have hdi : 0 < d := hd i
+    obtain ⟨hdh, hy, hdef⟩ := hstep i
+    let defect := u (t i.succ) - u (t i.castSucc) - d • Φ (t i.castSucc) (u (t i.castSucc)) d
+    let inc := Φ (t i.castSucc) (u (t i.castSucc)) d - Φ (t i.castSucc) (y i.castSucc) d
+    have hdecomp : u (t i.succ) - y i.succ =
+        (u (t i.castSucc) - y i.castSucc) + d • inc + defect := by
+      have hy' : y i.succ = y i.castSucc + d • Φ (t i.castSucc) (y i.castSucc) d := hy
+      rw [hy']
+      simp only [inc, defect, smul_sub]
+      abel
+    have hloc : C * d ^ (p + 1) ≤ L * d * B := by
+      rw [pow_succ]
+      calc
+        C * (d ^ p * d) ≤ C * (h ^ p * d) := by gcongr
+        _ = L * d * B := by dsimp only [B]; field_simp
+    have hrec : e i.succ ≤ (1 + L * d) * e i.castSucc + L * d * B := by
+      calc
+        e i.succ ≤ e i.castSucc + ‖d • inc‖ + ‖defect‖ := by
+          dsimp only [e]
+          rw [hdecomp]
+          exact (norm_add_le _ _).trans (add_le_add (norm_add_le _ _) le_rfl)
+        _ ≤ e i.castSucc + d * (L * e i.castSucc) + C * d ^ (p + 1) := by
+          rw [norm_smul, Real.norm_eq_abs, abs_of_pos hdi]
+          have hinc := mul_le_mul_of_nonneg_left
+            (hLip (t i.castSucc) (u (t i.castSucc)) (y i.castSucc) d) hdi.le
+          exact add_le_add (add_le_add le_rfl hinc) hdef
+        _ ≤ (1 + L * d) * e i.castSucc + L * d * B := by linarith only [hloc]
+    exact step_error_le_exponential hB (mul_nonneg hL.le hdi.le) ih hrec
+      (by dsimp only [d]; ring)
+  exact he (Fin.last n)
 
 /-- Coefficients of a Runge--Kutta tableau. -/
 structure RungeKuttaTableau (s : ℕ) where

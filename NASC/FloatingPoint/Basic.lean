@@ -2,6 +2,8 @@ module
 
 public import Mathlib.Data.EReal.Inv
 
+import Mathlib.Order.Int.LeastGreatest
+
 /-!
 # Floating-point formats and correct rounding
 
@@ -122,15 +124,20 @@ theorem one_lt_radix : (1 : ℝ) < F.radix := by
 /-- The bottom spacing is positive. -/
 theorem spacing_pos : 0 < F.spacing := zpow_pos (zero_lt_one.trans F.one_lt_radix) _
 
+/-- At any lower exponent the same value is obtained by multiplying the significand
+by the corresponding power of the radix. -/
+theorem value_eq_value_of_le {m e f : ℤ} (h : f ≤ e) :
+    F.value m e = F.value (m * (F.radix : ℤ) ^ (e - f).toNat) f := by
+  have hr : (F.radix : ℝ) ≠ 0 := (zero_lt_one.trans F.one_lt_radix).ne'
+  rw [value_def, value_def, Int.cast_mul, Int.cast_pow, Int.cast_natCast, ← zpow_natCast,
+    Int.toNat_of_nonneg (sub_nonneg.mpr h), mul_assoc, ← zpow_add₀ hr]
+  congr 2
+  omega
+
 /-- A number at an exponent `e ≥ emin` is an integral multiple of the bottom spacing. -/
 theorem value_eq_mul_spacing {m e : ℤ} (he : F.emin ≤ e) :
     F.value m e = ((m * (F.radix : ℤ) ^ (e - F.emin).toNat : ℤ) : ℝ) * F.spacing := by
-  have hβ : (F.radix : ℝ) ≠ 0 := (zero_lt_one.trans F.one_lt_radix).ne'
-  have hpow : (F.radix : ℝ) ^ (e - F.emin).toNat = (F.radix : ℝ) ^ (e - F.emin) := by
-    rw [← zpow_natCast, Int.toNat_of_nonneg (sub_nonneg.mpr he)]
-  rw [value_def, spacing_def, Int.cast_mul, Int.cast_pow, Int.cast_natCast, hpow, mul_assoc,
-    ← zpow_add₀ hβ]
-  ring_nf
+  rw [F.value_eq_value_of_le he, value_def, spacing_def]
 
 /-- **Gap 1.1.** Every number is an integral multiple of the bottom spacing. -/
 theorem numbers_subset_range_mul_spacing :
@@ -199,14 +206,64 @@ theorem isGreatest_maxFinite : IsGreatest F.numbers F.maxFinite := by
       rw [maxFinite_def, value_def]
       exact mul_le_mul hm' hz (zpow_pos (zero_lt_one.trans hβ1) _).le (by exact_mod_cast hr1)
 
-/-- **Gap 1.1.** The least exponent representation has a normalized significand or lies at
-the bottom exponent with a subnormal significand. -/
-theorem exists_minimal_exponent {x : ℝ} (hx : x ∈ F.numbers) (hx₀ : x ≠ 0) :
+/-- **Gap 1.1.** A nonzero number has a least exponent representation with a normalized
+significand or with a subnormal significand at the bottom exponent. The nonzero hypothesis
+is the convention of Gap 1.1. -/
+theorem exists_minimal_exponent {x : ℝ} (hx : x ∈ F.numbers) (_hx₀ : x ≠ 0) :
     ∃ m e : ℤ, F.Valid m e ∧ F.value m e = x ∧
       (∀ m' e', F.Valid m' e' → F.value m' e' = x → e ≤ e') ∧
       (F.minNormal ≤ |x| → (F.radix : ℤ) ^ (F.precision - 1) ≤ |m|) ∧
       (|x| < F.minNormal → e = F.emin ∧ |m| < (F.radix : ℤ) ^ (F.precision - 1)) := by
-  sorry
+  let P (e : ℤ) : Prop := ∃ m, F.Valid m e ∧ F.value m e = x
+  have hP : ∃ e, P e := by
+    obtain ⟨m, e, hm, he⟩ := F.mem_numbers_iff.mp hx
+    exact ⟨e, m, hm, he⟩
+  obtain ⟨e, ⟨m, hm, heq⟩, hleast⟩ :=
+    Int.exists_least_of_bdd (P := P) ⟨F.emin, fun _ ⟨_, h, _⟩ ↦ h.2.1⟩ hP
+  let p := F.precision - 1
+  let b : ℤ := F.radix
+  let β : ℝ := F.radix
+  have hb : 0 < b := by
+    dsimp only [b]
+    exact_mod_cast (zero_lt_two.trans_le F.two_le_radix)
+  have hβ : 0 < β := zero_lt_one.trans F.one_lt_radix
+  have hp : p + 1 = F.precision := by dsimp only [p]; have := F.two_le_precision; omega
+  have hshift (he : F.emin < e) : b ^ p ≤ |m| := by
+    by_contra! hsmall
+    have hm' : F.Valid (m * b) (e - 1) := by
+      refine ⟨?_, by omega, by have := hm.2.2; omega⟩
+      rw [← hp, pow_succ, abs_mul, abs_of_pos hb]
+      exact mul_lt_mul_of_pos_right hsmall hb
+    have hval : F.value (m * b) (e - 1) = F.value m e := by
+      rw [value_def, value_def, Int.cast_mul, Int.cast_natCast, mul_assoc, ← zpow_one_add₀ hβ.ne']
+      congr 2
+      omega
+    have hle := hleast (e - 1) ⟨m * b, hm', hval.trans heq⟩
+    omega
+  have hxp : |x| = (|m| : ℤ) * β ^ (e - (F.precision : ℤ) + 1) := by
+    rw [← heq, value_def, abs_mul, abs_of_pos (zpow_pos hβ _), Int.cast_abs]
+  have hthreshold : ((b ^ p : ℤ) : ℝ) * β ^ (e - (F.precision : ℤ) + 1) = β ^ e := by
+    rw [Int.cast_pow, Int.cast_natCast, ← zpow_natCast, ← zpow_add₀ hβ.ne']
+    congr 1
+    omega
+  refine ⟨m, e, hm, heq, fun m' e' hm' he' ↦ hleast e' ⟨m', hm', he'⟩, ?_, ?_⟩
+  · intro hnormal
+    rcases hm.2.1.eq_or_lt with h | h
+    · have hc : ((b ^ p : ℤ) : ℝ) ≤ (|m| : ℤ) := by
+        apply le_of_mul_le_mul_right _ (zpow_pos hβ (e - F.precision + 1))
+        rw [hthreshold, ← hxp, ← h]
+        exact hnormal
+      exact_mod_cast hc
+    · exact hshift h
+  · intro hsub
+    have hsmall : |m| < b ^ p := by
+      by_contra! h
+      have hc : ((b ^ p : ℤ) : ℝ) ≤ (|m| : ℤ) := by exact_mod_cast h
+      have hl := mul_le_mul_of_nonneg_right hc (zpow_nonneg hβ.le (e - F.precision + 1))
+      rw [hthreshold, ← hxp] at hl
+      have hbnd : F.minNormal ≤ β ^ e := zpow_le_zpow_right₀ F.one_lt_radix.le hm.2.1
+      exact hsub.not_ge (hbnd.trans hl)
+    exact ⟨(le_of_not_gt fun h ↦ hsmall.not_ge (hshift h)).antisymm hm.2.1, hsmall⟩
 
 /-- Representable extended values, including infinities for directed overflow. -/
 def extendedNumbers : Set EReal := (fun x : ℝ ↦ (x : EReal)) '' F.numbers ∪ {⊥, ⊤}
@@ -370,11 +427,86 @@ theorem add_mem_numbers_of_abs_lt {a b : ℝ} (ha : a ∈ F.numbers) (hb : b ∈
   refine ⟨k₁ + k₂, F.emin, ⟨by exact_mod_cast hk, le_rfl, F.emin_le_emax⟩, ?_⟩
   rw [value_def, spacing_def]
 
+/-- A valid significand gives a magnitude strictly below the next power of the radix. -/
+theorem abs_value_lt_radix_zpow_succ {m e : ℤ} (hm : F.Valid m e) :
+    |F.value m e| < (F.radix : ℝ) ^ (e + 1) := by
+  let b : ℝ := F.radix
+  have hb : 0 < b := zero_lt_one.trans F.one_lt_radix
+  have hm' : (|m| : ℤ) < b ^ F.precision := by
+    dsimp only [b]
+    exact_mod_cast hm.1
+  rw [value_def, abs_mul, ← Int.cast_abs, abs_of_pos (zpow_pos hb _)]
+  calc
+    _ < b ^ F.precision * b ^ (e - (F.precision : ℤ) + 1) :=
+      mul_lt_mul_of_pos_right hm' (zpow_pos hb _)
+    _ = _ := by
+      rw [← zpow_natCast, ← zpow_add₀ hb.ne']
+      congr 1
+      omega
+
+/-- A normalized significand gives a magnitude at least the radix raised to its exponent. -/
+theorem radix_zpow_le_abs_value {m e : ℤ}
+    (hm : (F.radix : ℤ) ^ (F.precision - 1) ≤ |m|) :
+    (F.radix : ℝ) ^ e ≤ |F.value m e| := by
+  let b : ℝ := F.radix
+  have hb : 0 < b := zero_lt_one.trans F.one_lt_radix
+  have hp : 1 ≤ F.precision := one_le_two.trans F.two_le_precision
+  have hm' : b ^ (F.precision - 1) ≤ (|m| : ℤ) := by
+    dsimp only [b]
+    exact_mod_cast hm
+  rw [value_def, abs_mul, ← Int.cast_abs, abs_of_pos (zpow_pos hb _)]
+  calc
+    _ = b ^ (F.precision - 1) * b ^ (e - (F.precision : ℤ) + 1) := by
+      rw [← zpow_natCast, ← zpow_add₀ hb.ne', Nat.cast_sub hp, Nat.cast_one]
+      congr 1
+      omega
+    _ ≤ _ := mul_le_mul_of_nonneg_right hm' (zpow_pos hb _).le
+
+/-- A nonnegative difference bounded by the smaller representable operand is representable. -/
+theorem sub_mem_numbers_of_nonneg_of_sub_le {x y : ℝ}
+    (hx : x ∈ F.numbers) (hy : y ∈ F.numbers) (hy₀ : 0 ≤ y)
+    (hxy : y ≤ x) (hle : x - y ≤ y) : x - y ∈ F.numbers := by
+  by_cases hyz : y = 0
+  · simpa only [hyz, sub_zero] using hx
+  have hypos := lt_of_le_of_ne hy₀ (Ne.symm hyz)
+  obtain ⟨mx, ex, hmx, hxv, -, -, -⟩ :=
+    F.exists_minimal_exponent hx (hypos.trans_le hxy).ne'
+  obtain ⟨my, ey, hmy, hyv, -, hnorm, hsub⟩ := F.exists_minimal_exponent hy hyz
+  have heyx : ey ≤ ex := by
+    by_contra! h
+    have hyorm : F.minNormal ≤ |y| := by
+      by_contra! hs
+      have he := (hsub hs).1
+      exact h.not_ge (he.symm ▸ hmx.2.1)
+    have hylo := F.radix_zpow_le_abs_value (e := ey) (hnorm hyorm)
+    rw [hyv, abs_of_nonneg hy₀] at hylo
+    have hxhi := F.abs_value_lt_radix_zpow_succ hmx
+    rw [hxv, abs_of_nonneg (hy₀.trans hxy)] at hxhi
+    exact (hxhi.trans_le ((zpow_le_zpow_right₀ F.one_lt_radix.le (by omega)).trans hylo)).not_ge hxy
+  let m := mx * (F.radix : ℤ) ^ (ex - ey).toNat - my
+  have hvalue : F.value m ey = x - y := by
+    rw [← hxv, ← hyv]
+    rw [F.value_eq_value_of_le heyx]
+    simp only [m, value_def, Int.cast_sub, sub_mul]
+  have hbound : |F.value m ey| ≤ |F.value my ey| := by
+    rw [hvalue, hyv, abs_of_nonneg (sub_nonneg.mpr hxy), abs_of_nonneg hy₀]
+    exact hle
+  have hb : 0 < (F.radix : ℝ) := zero_lt_one.trans F.one_lt_radix
+  simp only [value_def, abs_mul, abs_of_pos (zpow_pos hb _)] at hbound
+  have hmle : |m| ≤ |my| := by
+    exact_mod_cast le_of_mul_le_mul_right hbound (zpow_pos hb _)
+  exact ⟨m, ey, ⟨hmle.trans_lt hmy.1, hmy.2⟩, hvalue⟩
+
 /-- **Gap 1.6.** Sterbenz's lemma for numbers at most a factor of two apart. -/
 theorem sub_mem_numbers_of_half_le_of_le_two_mul {x y : ℝ}
     (hx : x ∈ F.numbers) (hy : y ∈ F.numbers) (h₁ : y / 2 ≤ x) (h₂ : x ≤ 2 * y) :
     x - y ∈ F.numbers := by
-  sorry
+  have hy₀ : 0 ≤ y := by linarith only [h₁, h₂]
+  rcases le_total y x with h | h
+  · exact F.sub_mem_numbers_of_nonneg_of_sub_le hx hy hy₀ h (by linarith only [h₂])
+  · have hx₀ : 0 ≤ x := by linarith only [hy₀, h₁]
+    rw [← F.neg_mem_numbers_iff, neg_sub]
+    exact F.sub_mem_numbers_of_nonneg_of_sub_le hy hx hx₀ h (by linarith only [h₁])
 
 /-- A real-valued nearest-rounding operation in the finite format. -/
 structure Nearest where

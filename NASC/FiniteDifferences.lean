@@ -5,12 +5,17 @@ public import Mathlib.Analysis.Fourier.ZMod
 public import Mathlib.LinearAlgebra.Matrix.Circulant
 public import NASC.Support.LinearAlgebra
 
+import Mathlib.Analysis.Calculus.BumpFunction.InnerProduct
+import Mathlib.Analysis.Normed.Operator.BanachSteinhaus
+
 /-!
 # Finite difference methods
 
 Discrete Laplacians and maximum principles, power stability, CFL and theta-method bounds,
 and positivity-preserving stepping. Viscosity solutions and the Barles–Souganidis theorem for
 monotone schemes are in `NASC.ViscositySolutions`.
+The Lax equivalence proof uses Mathlib's Banach–Steinhaus theorem, and the CFL proof uses
+Mathlib's smooth bump functions.
 
 ## Main definitions
 
@@ -57,13 +62,89 @@ theorem tridiagonalToeplitz_apply (n : ℕ) (a b : ℝ) (i j : Fin n) :
   rw [tridiagonalToeplitz_eq_symmTridiagonal, symmTridiagonal_apply]
   by_cases h₁ : i.val + 1 = j.val <;> by_cases h₂ : j.val + 1 = i.val <;> simp [h₁, h₂]
 
+/-- A tridiagonal Toeplitz matrix acts by a three-point stencil on a sequence with zero
+Dirichlet boundary values. -/
+theorem tridiagonalToeplitz_mulVec_of_zero_boundary {n : ℕ} (a b : ℝ)
+    (w : ℕ → ℝ) (h₀ : w 0 = 0) (hₙ : w (n + 1) = 0) (i : Fin n) :
+    (tridiagonalToeplitz n a b *ᵥ (fun k : Fin n ↦ w (k.val + 1))) i =
+      a * w (i.val + 1) + b * w i.val + b * w (i.val + 2) := by
+  have hentries (k : Fin n) : tridiagonalToeplitz n a b i k * w (k.val + 1) =
+      (if k = i then a * w (k.val + 1) else 0) +
+      (if k.val + 1 = i.val then b * w (k.val + 1) else 0) +
+      (if k.val = i.val + 1 then b * w (k.val + 1) else 0) := by
+    rw [tridiagonalToeplitz_apply]
+    by_cases hk : k = i
+    · subst k
+      simp
+    · have hki := Ne.symm hk
+      have he : i.val + 1 = k.val ↔ k.val = i.val + 1 := eq_comm
+      by_cases hl : k.val + 1 = i.val <;> by_cases hr : k.val = i.val + 1
+      · omega
+      all_goals simp [hk, hki, he, hl, hr, show i.val + 1 + 1 ≠ i.val by omega]
+  have hleft : (∑ k : Fin n, if k.val + 1 = i.val then b * w (k.val + 1) else 0) = b * w i.val := by
+    by_cases hi : i.val = 0
+    · simp [hi, h₀]
+    · let k₀ : Fin n := ⟨i.val - 1, by have := i.isLt; omega⟩
+      rw [Finset.sum_eq_single k₀]
+      · have hk : k₀.val + 1 = i.val := by dsimp [k₀]; omega
+        rw [ite_eq_left hk]
+        rw [hk]
+      · intro k _ hne
+        exact ite_eq_right fun h ↦ hne (Fin.ext (by dsimp [k₀]; omega))
+      · simp
+  have hright : (∑ k : Fin n, if k.val = i.val + 1 then b * w (k.val + 1) else 0) =
+      b * w (i.val + 2) := by
+    by_cases hi : i.val + 1 < n
+    · let k₀ : Fin n := ⟨i.val + 1, hi⟩
+      rw [Finset.sum_eq_single k₀]
+      · rw [ite_eq_left rfl]
+      · intro k _ hk
+        exact ite_eq_right fun h ↦ hk (Fin.ext h)
+      · simp
+    · have hi' : i.val + 1 = n := by have := i.isLt; omega
+      have hr' (k : Fin n) : k.val ≠ i.val + 1 := by have := k.isLt; omega
+      have hs : i.val + 2 = n + 1 := by omega
+      simp [hr', hs, hₙ]
+  simp only [mulVec, dotProduct, hentries, Finset.sum_add_distrib, Finset.sum_ite_eq',
+    Finset.mem_univ, ite_true, hleft, hright]
+
 /-- **Gap 16.2.** The discrete sine functions are the eigenvectors of
 the tridiagonal Dirichlet matrix. -/
 theorem tridiagonalToeplitz_mulVec_sine {n : ℕ} (a b : ℝ) (j : Fin n) :
     let θ := Real.pi * ((j.val : ℝ) + 1) / (n + 1)
     let v := fun i : Fin n ↦ Real.sin (θ * (i.val + 1))
     v ≠ 0 ∧ tridiagonalToeplitz n a b *ᵥ v = (a + 2 * b * Real.cos θ) • v := by
-  sorry
+  let θ := Real.pi * ((j.val : ℝ) + 1) / (n + 1)
+  let s (x : ℝ) := Real.sin (θ * x)
+  let v (i : Fin n) := s (i.val + 1)
+  have hθ : 0 < θ := by dsimp only [θ]; positivity
+  have hθπ : θ < Real.pi := by
+    apply (div_lt_iff₀ (by positivity)).2
+    exact mul_lt_mul_of_pos_left (by exact_mod_cast Nat.succ_lt_succ j.isLt) Real.pi_pos
+  have hs₀ : s 0 = 0 := by simp [s]
+  have hsₙ : s ((n : ℝ) + 1) = 0 := by
+    dsimp only [s, θ]
+    rw [div_mul_cancel₀ _ (by positivity), mul_comm Real.pi]
+    exact_mod_cast Real.sin_nat_mul_pi (j.val + 1)
+  -- Use the local names for the angle and sampled sine in the matrix computation.
+  change v ≠ 0 ∧ tridiagonalToeplitz n a b *ᵥ v = (a + 2 * b * Real.cos θ) • v
+  refine ⟨?_, ?_⟩
+  · intro hv
+    let i₀ : Fin n := ⟨0, Nat.zero_lt_of_lt j.isLt⟩
+    have hz : v i₀ = 0 := congrFun hv i₀
+    have hv₀ : v i₀ = Real.sin θ := by simp [v, i₀, s]
+    exact (Real.sin_pos_of_pos_of_lt_pi hθ hθπ).ne' (hv₀ ▸ hz)
+  funext i
+  have hv := tridiagonalToeplitz_mulVec_of_zero_boundary a b (fun k ↦ s k)
+    (by simpa only [Nat.cast_zero] using hs₀)
+    (by simpa only [Nat.cast_add, Nat.cast_one] using hsₙ) i
+  simp only [Nat.cast_add, Nat.cast_one, Nat.cast_ofNat] at hv
+  rw [hv, Pi.smul_apply, smul_eq_mul]
+  have hprev : θ * (i.val : ℝ) = θ * (i.val + 1) - θ := by ring
+  have hnext : θ * ((i.val : ℝ) + 2) = θ * (i.val + 1) + θ := by ring
+  dsimp only [v, s]
+  rw [hprev, hnext, Real.sin_add, Real.sin_sub]
+  ring
 
 /-- Five-point discrete Laplacian with mesh spacing $h$. -/
 def fivePointLaplacian (h : ℝ) (v : ℕ → ℕ → ℝ) (i j : ℕ) : ℝ :=
@@ -194,6 +275,103 @@ theorem fivePoint_error_le_of_defect {n : ℕ} (hn : 0 < n)
   dsimp only [K, h] at h₁ h₂
   exact abs_le.mpr ⟨by linarith only [h₂], by linarith only [h₁]⟩
 
+/-- A one-step consistency bound and a uniform bound on powers control the accumulated
+error on a finite time interval. -/
+theorem norm_pow_apply_sub_le_of_step_bound {E : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] (C : E →L[ℝ] E) (S : ℝ → E)
+    {u : E} (hS : S 0 = u) {h T B ε : ℝ} (hh : 0 < h)
+    (hpow : ∀ m : ℕ, (m : ℝ) * h ≤ T → ‖C ^ m‖ ≤ B)
+    (hstep : ∀ t, 0 ≤ t → t + h ≤ T → ‖C (S t) - S (t + h)‖ ≤ h * ε)
+    (m : ℕ) (hm : (m : ℝ) * h ≤ T) :
+    ‖(C ^ m) u - S ((m : ℝ) * h)‖ ≤ B * ((m : ℝ) * h) * ε := by
+  have hB : 0 ≤ B := (norm_nonneg (C ^ m)).trans (hpow m hm)
+  have hacc (j k : ℕ) (hjk : ((j : ℝ) + k) * h ≤ T) :
+      ‖(C ^ k) ((C ^ j) u - S ((j : ℝ) * h))‖ ≤ B * ((j : ℝ) * h) * ε := by
+    induction j generalizing k with
+    | zero =>
+      simp [hS]
+    | succ j ih =>
+      simp only [Nat.cast_succ] at hjk ⊢
+      have htime : (j : ℝ) * h + h ≤ T := by
+        nlinarith only [hjk, mul_nonneg (Nat.cast_nonneg k) hh.le]
+      have hindex : ((j : ℝ) + (k + 1 : ℕ)) * h ≤ T := by
+        simpa only [Nat.cast_add, Nat.cast_one, ← add_assoc, add_comm (k : ℝ)] using hjk
+      have hk_le : (k : ℝ) ≤ (j : ℝ) + 1 + k := by
+        linarith only [Nat.cast_nonneg (α := ℝ) j]
+      have hkm : (k : ℝ) * h ≤ T := (mul_le_mul_of_nonneg_right hk_le hh.le).trans hjk
+      have hloc := hstep ((j : ℝ) * h) (by positivity) htime
+      have hsplit :
+          (C ^ k) ((C ^ (j + 1)) u - S (((j : ℝ) + 1) * h)) =
+            (C ^ (k + 1)) ((C ^ j) u - S ((j : ℝ) * h)) +
+              (C ^ k) (C (S ((j : ℝ) * h)) - S ((j : ℝ) * h + h)) := by
+        rw [pow_succ' C j, pow_succ C k, add_mul, one_mul]
+        simp only [mul_apply_eq_comp, map_sub]
+        abel
+      rw [hsplit]
+      calc
+        _ ≤ ‖(C ^ (k + 1)) ((C ^ j) u - S ((j : ℝ) * h))‖ +
+            ‖(C ^ k) (C (S ((j : ℝ) * h)) - S ((j : ℝ) * h + h))‖ := norm_add_le _ _
+        _ ≤ B * ((j : ℝ) * h) * ε + B * (h * ε) :=
+          add_le_add (ih _ hindex) (((C ^ k).le_opNorm _).trans
+            (mul_le_mul (hpow k hkm) hloc (norm_nonneg _) hB))
+        _ = _ := by ring
+  simpa only [Nat.cast_zero, add_zero, pow_zero, one_apply_eq_self] using
+    hacc m 0 (by simpa only [Nat.cast_zero, add_zero] using hm)
+
+/-- Uniform boundedness turns strong convergence on a bounded time interval into power
+stability, provided the one-step operators are uniformly bounded there. -/
+theorem power_stable_of_strong_convergence {E : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] [CompleteSpace E]
+    (C S : ℝ → E →L[ℝ] E) {T : ℝ}
+    (hS : ∃ B, ∀ t ∈ Icc (0 : ℝ) T, ‖S t‖ ≤ B)
+    (hC : ∃ B, ∀ h > (0 : ℝ), h ≤ T → ‖C h‖ ≤ B)
+    (hconv : ∀ u : E, ∀ ε > (0 : ℝ), ∃ δ > (0 : ℝ),
+      ∀ h > (0 : ℝ), ∀ m : ℕ, h ≤ δ → (m : ℝ) * h ≤ T →
+        ‖(C h ^ m) u - S ((m : ℝ) * h) u‖ ≤ ε) :
+    ∃ B, ∀ h > (0 : ℝ), ∀ m : ℕ, (m : ℝ) * h ≤ T → ‖C h ^ m‖ ≤ B := by
+  obtain ⟨B, hB⟩ := hS
+  obtain ⟨M, hM⟩ := hC
+  let M' := max 1 M
+  let I := {p : ℝ × ℕ // 0 < p.1 ∧ (p.2 : ℝ) * p.1 ≤ T}
+  let F (p : I) := C p.1.1 ^ p.1.2
+  obtain ⟨K, hK⟩ : ∃ K : ℝ, ∀ p, ‖F p‖ ≤ K := banach_steinhaus (g := F) (by
+    intro u
+    obtain ⟨δ, hδ, hu⟩ := hconv u 1 zero_lt_one
+    obtain ⟨N, hN⟩ := exists_nat_ge (T / δ)
+    refine ⟨max (1 + B * ‖u‖) (M' ^ N * ‖u‖), fun ⟨⟨h, m⟩, hh, hm⟩ ↦ ?_⟩
+    by_cases hsmall : h ≤ δ
+    · simp only [F]
+      have hS' := (S ((m : ℝ) * h)).le_opNorm u
+      have hu' := hu h hh m hsmall hm
+      have htri := norm_le_norm_sub_add ((C h ^ m) u) (S ((m : ℝ) * h) u)
+      have hB' := hB ((m : ℝ) * h) ⟨by positivity, hm⟩
+      refine (le_max_left _ _).trans' ?_
+      nlinarith only [htri, hS', hu', mul_le_mul_of_nonneg_right hB' (norm_nonneg u)]
+    · refine le_max_right _ _ |>.trans' ?_
+      refine (F _ |>.le_opNorm u).trans (mul_le_mul_of_nonneg_right ?_ (norm_nonneg _))
+      simp only [F]
+      cases m with
+      | zero =>
+        rw [pow_zero]
+        exact (ContinuousLinearMap.norm_id_le (𝕜 := ℝ) (E := E)).trans
+          (one_le_pow₀ (le_max_left _ _))
+      | succ m =>
+        have hhm : h ≤ T := by
+          have h₁ : (1 : ℝ) ≤ ((m + 1 : ℕ) : ℝ) := Nat.one_le_cast.mpr (by omega)
+          exact (by simpa only [one_mul] using
+            (mul_le_mul_of_nonneg_right h₁ hh.le).trans hm)
+        have hmN : m + 1 ≤ N := by
+          apply (Nat.cast_le (α := ℝ)).mp
+          have hδm := mul_le_mul_of_nonneg_left (le_of_not_ge hsmall)
+            (Nat.cast_nonneg (α := ℝ) (m + 1))
+          exact ((le_div_iff₀ hδ).2 (hδm.trans hm)).trans hN
+        calc
+          _ ≤ ‖C h‖ ^ (m + 1) := norm_pow_le' _ (Nat.succ_pos _)
+          _ ≤ M' ^ (m + 1) := pow_le_pow_left₀ (norm_nonneg _)
+            ((hM h hh hhm).trans (le_max_right _ _)) _
+          _ ≤ M' ^ N := pow_le_pow_right₀ (le_max_left _ _) hmN)
+  exact ⟨K, fun h hh m hm ↦ hK ⟨(h, m), hh, hm⟩⟩
+
 /-- **Gap 16.5.** Stability and strong convergence are equivalent for the
 consistent linear approximation of bounded solution operators on a time interval. -/
 theorem stable_iff_convergent_of_consistent {E : Type*}
@@ -208,7 +386,50 @@ theorem stable_iff_convergent_of_consistent {E : Type*}
       (∀ u : E, ∀ ε > (0 : ℝ), ∃ δ > (0 : ℝ),
         ∀ h > (0 : ℝ), ∀ m : ℕ, h ≤ δ → (m : ℝ) * h ≤ T →
           ‖(C h ^ m) u - S ((m : ℝ) * h) u‖ ≤ ε) := by
-  sorry
+  classical
+  obtain ⟨B, hB⟩ := hS
+  have hB₀ : 0 ≤ B := (norm_nonneg _).trans (hB 0 ⟨le_rfl, hT.le⟩)
+  constructor
+  · rintro ⟨K, hK⟩ u ε hε
+    have hK₀ : 0 ≤ K :=
+      (norm_nonneg _).trans (hK T hT 0 (by simpa only [Nat.cast_zero, zero_mul] using hT.le))
+    let η := ε / (2 * (K + B + 1))
+    have hη : 0 < η := by dsimp only [η]; positivity
+    obtain ⟨v, hv, huv⟩ := Metric.mem_closure_iff.mp (hD u) η hη
+    have huv' : ‖u - v‖ ≤ η := (by simpa only [dist_eq_norm] using huv.le)
+    let c := ε / (2 * (K * T + 1))
+    have hc : 0 < c := by dsimp only [c]; positivity
+    obtain ⟨δ, hδ, hstep⟩ := hcons v hv c hc
+    refine ⟨δ, hδ, fun h hh m hhδ hm ↦ ?_⟩
+    have h₀ : S 0 v = v := by rw [hS₀, one_apply_eq_self]
+    have ht : (m : ℝ) * h ∈ Icc 0 T := ⟨by positivity, hm⟩
+    have hm' := norm_pow_apply_sub_le_of_step_bound (C h) (fun t ↦ S t v) h₀ hh
+      (fun k hk ↦ hK h hh k hk) (fun t ht ht' ↦ hstep h t hh hhδ ht ht') m hm
+    have hsplit : (C h ^ m) u - S ((m : ℝ) * h) u =
+        (C h ^ m) (u - v) + ((C h ^ m) v - S ((m : ℝ) * h) v) -
+          S ((m : ℝ) * h) (u - v) := by
+      simp only [map_sub]
+      abel
+    have h₁ := ((C h ^ m).le_opNorm (u - v)).trans
+      (mul_le_mul (hK h hh m hm) huv' (norm_nonneg _) hK₀)
+    have h₂ := ((S ((m : ℝ) * h)).le_opNorm (u - v)).trans
+      (mul_le_mul (hB _ ht) huv' (norm_nonneg _) hB₀)
+    have h₃ := hm'.trans (mul_le_mul_of_nonneg_right
+      (mul_le_mul_of_nonneg_left hm hK₀) hc.le)
+    have hη' : (K + B + 1) * η = ε / 2 := by
+      dsimp only [η]
+      field_simp
+    have hc' : (K * T + 1) * c = ε / 2 := by
+      dsimp only [c]
+      field_simp
+    rw [hsplit]
+    calc
+      _ ≤ ‖(C h ^ m) (u - v) + ((C h ^ m) v - S ((m : ℝ) * h) v)‖ +
+          ‖S ((m : ℝ) * h) (u - v)‖ := norm_sub_le _ _
+      _ ≤ _ := by
+        have htri := norm_add_le ((C h ^ m) (u - v)) ((C h ^ m) v - S ((m : ℝ) * h) v)
+        linarith only [htri, h₁, h₂, h₃, hη', hc', hη.le, hc.le]
+  · exact power_stable_of_strong_convergence C S ⟨B, hB⟩ hC
 
 /-- **Gap 16.6.** Periodic von Neumann stability for a two-level finite stencil
 with invertible implicit symbol. -/
@@ -228,7 +449,57 @@ theorem cfl_of_threePoint_convergence (S : ℕ → (ℤ → ℝ) → (ℤ → �
       Tendsto (fun n : ℕ ↦ (S n)^[n + 1] (fun j : ℤ ↦ f ((j : ℝ) * T / ((n + 1) * μ))) 0)
         atTop (𝓝 (f (-a * T)))) :
     |a * μ| ≤ 1 := by
-  sorry
+  by_contra! h
+  have hgap : T / μ < |-a * T| := by
+    rw [abs_mul, abs_neg, abs_of_pos hT]
+    apply (div_lt_iff₀ hμ).2
+    rw [abs_mul, abs_of_pos hμ] at h
+    nlinarith only [mul_lt_mul_of_pos_right h hT]
+  let r := (|-a * T| - T / μ) / 2
+  let f : ContDiffBump (-a * T) := ⟨r / 2, r, by dsimp only [r]; linarith,
+    by dsimp only [r]; linarith⟩
+  have hf₁ : f (-a * T) = 1 := f.one_of_mem_closedBall <|
+    Metric.mem_closedBall_self f.rIn_pos.le
+  have hiter (n k : ℕ) (u v : ℤ → ℝ) (i : ℤ)
+      (hagree : ∀ j ∈ Icc (i - k) (i + k), u j = v j) :
+      ((S n)^[k] u) i = ((S n)^[k] v) i := by
+    induction k generalizing i with
+    | zero =>
+      exact hagree i (by simp)
+    | succ k ih =>
+      rw [Function.iterate_succ_apply', Function.iterate_succ_apply']
+      apply hloc
+      intro j hj
+      apply ih
+      intro l hl
+      obtain ⟨hj₁, hj₂⟩ := hj
+      obtain ⟨hl₁, hl₂⟩ := hl
+      exact hagree l ⟨by omega, by omega⟩
+  have hz (n : ℕ) (j : ℤ) (hj : j ∈ Icc (-(n + 1 : ℤ)) (n + 1)) :
+      f ((j : ℝ) * T / ((n + 1) * μ)) = 0 := by
+    have hj' : |(j : ℝ)| ≤ (n : ℝ) + 1 := abs_le.mpr
+      ⟨by exact_mod_cast hj.1, by exact_mod_cast hj.2⟩
+    have harg : |(j : ℝ) * T / ((n + 1) * μ)| ≤ T / μ := by
+      rw [abs_div, abs_mul, abs_of_pos hT, abs_of_pos (by positivity : 0 < (n + 1 : ℝ) * μ)]
+      apply (div_le_iff₀ (by positivity)).2
+      calc
+        _ ≤ (n + 1) * T := mul_le_mul_of_nonneg_right hj' hT.le
+        _ = (T / μ) * ((n + 1) * μ) := by field_simp
+    apply f.zero_of_le_dist
+    rw [Real.dist_eq, abs_sub_comm]
+    have hd := abs_sub_abs_le_abs_sub (-a * T) ((j : ℝ) * T / ((n + 1) * μ))
+    dsimp only [f, r]
+    linarith only [hgap, harg, hd]
+  have hseq (n : ℕ) :
+      (S n)^[n + 1] (fun j : ℤ ↦ f ((j : ℝ) * T / ((n + 1) * μ))) 0 =
+        (S n)^[n + 1] (fun _ : ℤ ↦ (0 : ℝ)) 0 := by
+    apply hiter
+    intro j hj
+    exact hz n j (by simpa only [Int.natCast_add, Int.natCast_one, zero_sub, zero_add] using hj)
+  have ha := hconv f f.contDiff
+  simp only [hseq, hf₁] at ha
+  have hb := hconv (fun _ ↦ 0) contDiff_const
+  exact one_ne_zero (tendsto_nhds_unique ha hb)
 
 /-- **Gap 16.9.** Theta time stepping for the centered Dirichlet heat matrix
 is Euclidean contractive under its step-size criterion. -/

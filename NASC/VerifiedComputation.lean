@@ -7,6 +7,9 @@ public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
 public import Mathlib.Analysis.Calculus.ContDiff.Defs
 
 import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib.Analysis.Calculus.MeanValue
+import Mathlib.MeasureTheory.Integral.IntervalIntegral.DistLEIntegral
+import Mathlib.Topology.MetricSpace.Contracting
 import NASC.Support.Analysis
 
 /-!
@@ -16,6 +19,7 @@ Endpoint arithmetic, inclusion over expression trees, outward rounding, the mean
 interval Newton and Krawczyk certificates, approximate-inverse error bounds, and Plum's
 Banach-space existence certificate. See section 7 of the gap catalogue.
 The interval Newton proof uses Mathlib's real mean value and intermediate value theorems.
+The Plum enclosure uses Mathlib's integrated derivative bound and contraction theorem.
 
 ## Main definitions
 
@@ -50,8 +54,8 @@ noncomputable section
 
 namespace NASC
 
-open Set Filter
-open scoped Matrix Matrix.Norms.L2Operator Interval
+open Set Filter MeasureTheory
+open scoped Matrix Matrix.Norms.L2Operator Interval NNReal
 
 /-- The four possible evaluations of a binary operation on endpoint pairs. -/
 def intervalCorners (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ) : Finset ℝ :=
@@ -63,6 +67,52 @@ theorem intervalCorners_def (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval �
   unfold intervalCorners
   rfl
 
+/-- For a continuous binary operation on a rectangle, the corner values determine the
+range if each coordinate section takes values between its two endpoint evaluations. -/
+theorem image2_eq_Icc_intervalCorners_of_mem_uIcc (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ)
+    (hc : ContinuousOn (fun p : ℝ × ℝ ↦ op p.1 p.2) ((X : Set ℝ) ×ˢ (Y : Set ℝ)))
+    (hleft : ∀ x ∈ X, ∀ y ∈ Y, op x y ∈ [[op X.fst y, op X.snd y]])
+    (hright : ∀ x ∈ X, ∀ y ∈ Y, op x y ∈ [[op x Y.fst, op x Y.snd]]) :
+    Set.image2 op (X : Set ℝ) (Y : Set ℝ) =
+      Icc (sInf (↑(intervalCorners op X Y) : Set ℝ))
+        (sSup (↑(intervalCorners op X Y) : Set ℝ)) := by
+  classical
+  let C := intervalCorners op X Y
+  let R := Set.image2 op (X : Set ℝ) (Y : Set ℝ)
+  have hx₁ : X.fst ∈ X := ⟨le_rfl, X.fst_le_snd⟩
+  have hx₂ : X.snd ∈ X := ⟨X.fst_le_snd, le_rfl⟩
+  have hy₁ : Y.fst ∈ Y := ⟨le_rfl, Y.fst_le_snd⟩
+  have hy₂ : Y.snd ∈ Y := ⟨Y.fst_le_snd, le_rfl⟩
+  have hmem (z : ℝ) : z ∈ C ↔ z = op X.fst Y.fst ∨ z = op X.fst Y.snd ∨
+      z = op X.snd Y.fst ∨ z = op X.snd Y.snd := by
+    simp only [C, intervalCorners, Finset.mem_insert, Finset.mem_singleton]
+  have hC : C.Nonempty := ⟨_, (hmem _).mpr (Or.inl rfl)⟩
+  have hCR : (C : Set ℝ) ⊆ R := by
+    intro z hz
+    rcases (hmem z).mp (Finset.mem_coe.mp hz) with rfl | rfl | rfl | rfl
+    · exact ⟨_, hx₁, _, hy₁, rfl⟩
+    · exact ⟨_, hx₁, _, hy₂, rfl⟩
+    · exact ⟨_, hx₂, _, hy₁, rfl⟩
+    · exact ⟨_, hx₂, _, hy₂, rfl⟩
+  have hpre : IsPreconnected R := by
+    dsimp only [R]
+    rw [← Set.image_prod]
+    exact (isPreconnected_Icc.prod isPreconnected_Icc).image _ hc
+  have hlo := C.isLeast_min' hC
+  have hhi := C.isGreatest_max' hC
+  rw [hlo.csInf_eq, hhi.csSup_eq]
+  refine Subset.antisymm ?_ (hpre.ordConnected.out (hCR hlo.1) (hCR hhi.1))
+  rintro z ⟨x, hx, y, hy, rfl⟩
+  have hcorner {z : ℝ} (hz : z ∈ C) : z ∈ Icc (C.min' hC) (C.max' hC) :=
+    ⟨hlo.2 (Finset.mem_coe.mpr hz), hhi.2 (Finset.mem_coe.mpr hz)⟩
+  refine uIcc_subset_Icc ?_ ?_ (hleft x hx y hy)
+  · apply uIcc_subset_Icc _ _ (hright _ hx₁ _ hy)
+    · exact hcorner ((hmem _).mpr (Or.inl rfl))
+    · exact hcorner ((hmem _).mpr (Or.inr (Or.inl rfl)))
+  · apply uIcc_subset_Icc _ _ (hright _ hx₂ _ hy)
+    · exact hcorner ((hmem _).mpr (Or.inr (Or.inr (Or.inl rfl))))
+    · exact hcorner ((hmem _).mpr (Or.inr (Or.inr (Or.inr rfl))))
+
 /-- **Gap 7.1.** Addition, subtraction, multiplication and admissible division have
 exact ranges given by the smallest and largest corner values. -/
 theorem image2_eq_Icc_intervalCorners (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ)
@@ -70,7 +120,41 @@ theorem image2_eq_Icc_intervalCorners (op : ℝ → ℝ → ℝ) (X Y : Nonempty
     Set.image2 op (X : Set ℝ) (Y : Set ℝ) =
       Icc (sInf (↑(intervalCorners op X Y) : Set ℝ))
         (sSup (↑(intervalCorners op X Y) : Set ℝ)) := by
-  sorry
+  have hmul {a b t c : ℝ} (ht : t ∈ Icc a b) : t * c ∈ [[a * c, b * c]] := by
+    rcases le_total 0 c with hc | hc
+    · exact Icc_subset_uIcc ⟨mul_le_mul_of_nonneg_right ht.1 hc,
+        mul_le_mul_of_nonneg_right ht.2 hc⟩
+    · exact Icc_subset_uIcc' ⟨mul_le_mul_of_nonpos_right ht.2 hc,
+        mul_le_mul_of_nonpos_right ht.1 hc⟩
+  rcases hop with rfl | rfl | rfl | ⟨rfl, hY⟩
+  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
+      (continuous_fst.add continuous_snd).continuousOn ?_ ?_
+    · exact fun _ hx y _ ↦ Icc_subset_uIcc ⟨add_le_add_left hx.1 y, add_le_add_left hx.2 y⟩
+    · exact fun x _ _ hy ↦ Icc_subset_uIcc ⟨add_le_add_right hy.1 x, add_le_add_right hy.2 x⟩
+  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
+      (continuous_fst.sub continuous_snd).continuousOn ?_ ?_
+    · exact fun _ hx y _ ↦ Icc_subset_uIcc ⟨sub_le_sub_right hx.1 y, sub_le_sub_right hx.2 y⟩
+    · exact fun x _ _ hy ↦ Icc_subset_uIcc' ⟨sub_le_sub_left hy.2 x, sub_le_sub_left hy.1 x⟩
+  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
+      (continuous_fst.mul continuous_snd).continuousOn ?_ ?_
+    · exact fun _ hx _ _ ↦ hmul hx
+    · exact fun x _ y hy ↦ by simpa only [mul_comm x] using hmul (t := y) (c := x) hy
+  · have hnonzero {y : ℝ} (hy : y ∈ Y) : y ≠ 0 := fun h ↦ hY (h ▸ hy)
+    refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
+      (continuous_fst.continuousOn.div continuous_snd.continuousOn
+        (fun _ hp ↦ hnonzero hp.2)) ?_ ?_
+    · exact fun _ hx _ _ ↦ by simpa only [div_eq_mul_inv] using hmul hx
+    · intro x _ y hy
+      have hInv : y⁻¹ ∈ Icc Y.snd⁻¹ Y.fst⁻¹ := by
+        rcases lt_or_ge Y.snd 0 with hn | hn
+        · have hy₀ := hy.2.trans_lt hn
+          exact ⟨(inv_le_inv_of_neg hn hy₀).mpr hy.2,
+            (inv_le_inv_of_neg hy₀ (Y.fst_le_snd.trans_lt hn)).mpr hy.1⟩
+        · have hl : 0 < Y.fst := lt_of_not_ge fun h ↦ hY ⟨h, hn⟩
+          have hy₀ := hl.trans_le hy.1
+          exact ⟨(inv_le_inv₀ (hy₀.trans_le hy.2) hy₀).mpr hy.2,
+            (inv_le_inv₀ hy₀ hl).mpr hy.1⟩
+      simpa only [div_eq_mul_inv, mul_comm x, uIcc_comm] using hmul (c := x) hInv
 
 /-- The product box of a family of real intervals. -/
 def intervalBox {ι : Type*} (X : ι → NonemptyInterval ℝ) : Set (ι → ℝ) :=
@@ -420,7 +504,35 @@ theorem FloatingPointFormat.exists_least_outwardInterval (F : FloatingPointForma
     (hX : -F.maxFinite ≤ X.fst ∧ X.snd ≤ F.maxFinite) :
     ∃ Y : NonemptyInterval ℝ, (Y.fst : EReal) = down X.fst ∧ (Y.snd : EReal) = up X.snd ∧
       IsLeast {Z : NonemptyInterval ℝ | X ≤ Z ∧ Z.fst ∈ F.numbers ∧ Z.snd ∈ F.numbers} Y := by
-  sorry
+  have hdown := (F.isRounding_down_iff.mp hd) X.fst
+  have hup := (F.isRounding_up_iff.mp hu) X.snd
+  have hmem {x : ℝ} (hx : x ∈ F.numbers) : (x : EReal) ∈ F.extendedNumbers :=
+    F.mem_extendedNumbers_iff.mpr (Or.inl ⟨x, hx, rfl⟩)
+  have hlo : ((-F.maxFinite : ℝ) : EReal) ≤ down X.fst :=
+    hdown.2 ⟨hmem (F.neg_mem_numbers_iff.mpr F.isGreatest_maxFinite.1),
+      EReal.coe_le_coe_iff.mpr hX.1⟩
+  have hhi : up X.snd ≤ (F.maxFinite : EReal) :=
+    hup.2 ⟨hmem F.isGreatest_maxFinite.1, EReal.coe_le_coe_iff.mpr hX.2⟩
+  obtain ⟨l, hl, hld⟩ : ∃ l ∈ F.numbers, (l : EReal) = down X.fst := by
+    rcases F.mem_extendedNumbers_iff.mp hdown.1.1 with h | h | h
+    · exact h
+    · exact ((EReal.bot_lt_coe _).not_ge (h ▸ hlo)).elim
+    · exact ((EReal.coe_lt_top _).not_ge (h ▸ hdown.1.2)).elim
+  obtain ⟨r, hr, hru⟩ : ∃ r ∈ F.numbers, (r : EReal) = up X.snd := by
+    rcases F.mem_extendedNumbers_iff.mp hup.1.1 with h | h | h
+    · exact h
+    · exact ((EReal.bot_lt_coe _).not_ge (h ▸ hup.1.2)).elim
+    · exact ((EReal.coe_lt_top _).not_ge (h ▸ hhi)).elim
+  have hlX : l ≤ X.fst := EReal.coe_le_coe_iff.mp (hld ▸ hdown.1.2)
+  have hXr : X.snd ≤ r := EReal.coe_le_coe_iff.mp (hru ▸ hup.1.2)
+  let Y : NonemptyInterval ℝ := ⟨(l, r), hlX.trans (X.fst_le_snd.trans hXr)⟩
+  refine ⟨Y, hld, hru, ⟨⟨⟨hlX, hXr⟩, hl, hr⟩, ?_⟩⟩
+  rintro Z ⟨hXZ, hZl, hZr⟩
+  constructor
+  · rw [← EReal.coe_le_coe_iff, hld]
+    exact hdown.2 ⟨hmem hZl, EReal.coe_le_coe_iff.mpr hXZ.1⟩
+  · rw [← EReal.coe_le_coe_iff, hru]
+    exact hup.2 ⟨hmem hZr, EReal.coe_le_coe_iff.mpr hXZ.2⟩
 
 /-- **Gap 7.7.** The excess width of the mean-value enclosure is quadratic
 when each derivative interval has width linear in the box diameter. The function is `C¹`
@@ -611,6 +723,80 @@ theorem realMatrixSpectralRadius_lt_one_of_image_subset_interior {n : ℕ}
     realMatrixSpectralRadius A < 1 := by
   sorry
 
+/-- Integrating a monotone radial bound on the variation of the derivative bounds the
+linearization remainder on a ball. -/
+theorem norm_sub_sub_fderiv_le_integral {E F : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] [NormedAddCommGroup F] [NormedSpace ℝ F]
+    {f : E → F} (hf : Differentiable ℝ f) (ω : E) {g : ℝ → ℝ}
+    (hg : Monotone g) (hg₀ : g 0 = 0)
+    (hvar : ∀ v, ‖fderiv ℝ f (ω + v) - fderiv ℝ f ω‖ ≤ g ‖v‖)
+    {v : E} {r : ℝ} (hv : ‖v‖ ≤ r) :
+    ‖f (ω + v) - f ω - fderiv ℝ f ω v‖ ≤ ∫ t in (0 : ℝ)..r, g t := by
+  have hr : 0 ≤ r := (norm_nonneg v).trans hv
+  have hgpos {t : ℝ} (ht : 0 ≤ t) : 0 ≤ g t := hg₀ ▸ hg ht
+  by_cases hv₀ : v = 0
+  · simp only [hv₀, add_zero, sub_self, map_zero, norm_zero]
+    exact intervalIntegral.integral_nonneg hr fun t ht ↦ hgpos ht.1
+  let u := ‖v‖⁻¹ • v
+  have hvpos : 0 < ‖v‖ := norm_pos_iff.mpr hv₀
+  have hu : ‖u‖ = 1 := by
+    rw [norm_smul, Real.norm_eq_abs, abs_of_pos (inv_pos.mpr hvpos), inv_mul_cancel₀ hvpos.ne']
+  have hscale : ‖v‖ • u = v := by
+    simp only [u, smul_smul, mul_inv_cancel₀ hvpos.ne', one_smul]
+  let R : ℝ → F := (fun t ↦ f (ω + t • u)) - (fun t ↦ fderiv ℝ f ω (t • u))
+  let R' (t : ℝ) := (fderiv ℝ f (ω + t • u) - fderiv ℝ f ω) u
+  have hR (t : ℝ) : HasDerivAt R (R' t) t := by
+    have hl : HasDerivAt (fun s : ℝ ↦ s • u) u t := by
+      simpa only [id_eq, one_smul] using (hasDerivAt_id t).smul_const u
+    have h₁ := ((hf (ω + t • u)).hasFDerivAt.comp_hasDerivAt t (hl.const_add ω))
+    have h₂ := (fderiv ℝ f ω).hasFDerivAt.comp_hasDerivAt t hl
+    simpa only [R, R', Function.comp_def, sub_apply] using h₁.sub h₂
+  -- Mathlib's integrated derivative bound applies to the radial path.
+  have hlin : ‖R ‖v‖ - R 0‖ ≤ ∫ t in (0 : ℝ)..‖v‖, g t :=
+    norm_sub_le_integral_of_norm_deriv_le_of_le hvpos.le
+      (fun t _ ↦ (hR t).continuousAt.continuousWithinAt)
+      (fun t _ ↦ (hR t).differentiableAt.differentiableWithinAt)
+      (Eventually.of_forall fun t ht ↦ by
+        rw [(hR t).deriv]
+        have htu : ‖t • u‖ = t := by
+          rw [norm_smul, Real.norm_eq_abs, abs_of_pos ht.1, hu, mul_one]
+        simpa only [hu, mul_one, htu, R'] using
+          ((fderiv ℝ f (ω + t • u) - fderiv ℝ f ω).le_opNorm u).trans (by
+            rw [hu, mul_one]
+            simpa only [htu] using hvar (t • u)))
+      hg.intervalIntegrable
+  have hmono := intervalIntegral.integral_mono_interval (μ := volume) le_rfl hvpos.le hv
+    ((ae_restrict_mem measurableSet_Ioc).mono fun _ ht ↦ hgpos ht.1.le)
+    hg.intervalIntegrable
+  simpa only [R, Pi.sub_apply, hscale, zero_smul, add_zero, map_zero, sub_zero, sub_right_comm]
+    using hlin.trans hmono
+
+/-- The frozen Newton step has Lipschitz constant at most the product of the inverse norm
+bound and the derivative variation on a convex set. -/
+theorem lipschitzOnWith_frozenNewton {E F : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] [NormedAddCommGroup F] [NormedSpace ℝ F]
+    {f : E → F} (hf : Differentiable ℝ f) (D : E ≃L[ℝ] F) {K L : ℝ≥0}
+    (hK : ‖(D.symm : F →L[ℝ] E)‖ ≤ K)
+    {s : Set E} (hs : Convex ℝ s)
+    (hL : ∀ x ∈ s, ‖fderiv ℝ f x - (D : E →L[ℝ] F)‖ ≤ L) :
+    LipschitzOnWith (K * L) (fun x ↦ x - D.symm (f x)) s := by
+  let G (x : E) := x - D.symm (f x)
+  have hG' (x : E) :
+      HasFDerivAt G ((D.symm : F →L[ℝ] E).comp ((D : E →L[ℝ] F) - fderiv ℝ f x)) x := by
+    have h := (hasFDerivAt_id x).sub
+      ((D.symm : F →L[ℝ] E).hasFDerivAt.comp x (hf x).hasFDerivAt)
+    have hDcomp : (D.symm : F →L[ℝ] E).comp (D : E →L[ℝ] F) = ContinuousLinearMap.id ℝ E := by
+      ext v
+      rw [ContinuousLinearMap.comp_apply, ContinuousLinearEquiv.coe_coe,
+        ContinuousLinearEquiv.coe_coe, D.symm_apply_apply, ContinuousLinearMap.id_apply]
+    rw [ContinuousLinearMap.comp_sub, hDcomp]
+    exact h
+  refine Convex.lipschitzOnWith_of_nnNorm_fderiv_le
+    (fun x _ ↦ (hG' x).differentiableAt) (fun x hx ↦ ?_) hs
+  rw [← NNReal.coe_le_coe, (hG' x).fderiv, NNReal.coe_mul]
+  exact (ContinuousLinearMap.opNorm_comp_le _ _).trans
+    (mul_le_mul hK (by rw [norm_sub_rev]; exact hL x hx) (norm_nonneg _) K.coe_nonneg)
+
 /-- **Gap 7.13.** Plum's quantitative enclosure in the dense-range case. The
 derivative lower bound, density and completeness of `E` ensure invertibility at the center,
 so `F` need not be complete. -/
@@ -624,6 +810,57 @@ theorem exists_zero_mem_closedBall_of_plum_bound {E F : Type*}
     (hvar : ∀ v, ‖fderiv ℝ f (ω + v) - fderiv ℝ f ω‖ ≤ g ‖v‖)
     (hδ : δ ≤ α / K - ∫ t in (0 : ℝ)..α, g t) (hsmall : K * g α < 1) :
     ∃ u ∈ Metric.closedBall ω α, f u = 0 ∧ Function.Bijective (fderiv ℝ f u) := by
-  sorry
+  let D₀ := fderiv ℝ f ω
+  have hanti : AntilipschitzWith ⟨K, hK.le⟩ D₀ := D₀.antilipschitz_of_bound hinv
+  have he : IsUniformInducing D₀ := hanti.isUniformInducing D₀.uniformContinuous
+  have hsurj : Function.Surjective D₀ := by
+    have hclosed := hanti.isClosed_range D₀.uniformContinuous
+    exact Set.range_eq_univ.mp (hclosed.closure_eq.symm.trans hdense.closure_range)
+  let _ : CompleteSpace F := he.completeSpace_congr hsurj |>.mp ‹CompleteSpace E›
+  let D : E ≃L[ℝ] F := ContinuousLinearEquiv.ofBijective D₀
+    (LinearMap.ker_eq_bot.mpr hanti.injective) (LinearMap.range_eq_top.mpr hsurj)
+  have hD : (D : E →L[ℝ] F) = D₀ := rfl
+  have hInv : ‖(D.symm : F →L[ℝ] E)‖ ≤ K := by
+    refine (D.symm : F →L[ℝ] E).opNorm_le_bound hK.le fun y ↦ ?_
+    have h : ‖D.symm y‖ ≤ K * ‖D₀ (D.symm y)‖ := hinv (D.symm y)
+    rw [← hD, ContinuousLinearEquiv.coe_coe, D.apply_symm_apply] at h
+    exact h
+  let G (x : E) := x - D.symm (f x)
+  let q : ℝ≥0 := ⟨K * g α, mul_nonneg hK.le (hg₀ ▸ hg hα.le)⟩
+  have hvar' {x : E} (hx : x ∈ Metric.closedBall ω α) : ‖fderiv ℝ f x - D₀‖ ≤ g α := by
+    have hb : ‖x - ω‖ ≤ α := by simpa only [Metric.mem_closedBall, dist_eq_norm] using hx
+    have hωx : ω + (x - ω) = x := by rw [add_comm ω, sub_add_cancel]
+    simpa only [hωx, D₀] using (hvar (x - ω)).trans (hg hb)
+  have hLip : LipschitzOnWith q G (Metric.closedBall ω α) := by
+    let L : ℝ≥0 := ⟨g α, hg₀ ▸ hg hα.le⟩
+    exact lipschitzOnWith_frozenNewton (K := ⟨K, hK.le⟩) (L := L) hf D hInv
+      (convex_closedBall ω α) fun _ hx ↦ hD.symm ▸ hvar' hx
+  have hmaps : MapsTo G (Metric.closedBall ω α) (Metric.closedBall ω α) := by
+    intro x hx
+    rw [Metric.mem_closedBall, dist_eq_norm] at hx ⊢
+    have hrem := norm_sub_sub_fderiv_le_integral hf ω hg hg₀ hvar hx
+    have hωx : ω + (x - ω) = x := by rw [add_comm ω, sub_add_cancel]
+    rw [hωx] at hrem
+    have hsplit : G x - ω = -D.symm (f x - f ω - D₀ (x - ω) + f ω) := by
+      have hsum : f x - f ω - D₀ (x - ω) + f ω = f x - D₀ (x - ω) := by abel
+      dsimp only [G]
+      rw [hsum, ← hD, ContinuousLinearEquiv.coe_coe, map_sub, D.symm_apply_apply]
+      abel
+    rw [hsplit, norm_neg]
+    refine ((D.symm : F →L[ℝ] E).le_opNorm _).trans ?_
+    refine (mul_le_mul hInv ((norm_add_le _ _).trans (add_le_add hrem hω))
+      (norm_nonneg _) hK.le).trans ?_
+    rw [← le_div_iff₀' hK]
+    linarith only [hδ]
+  have hcontract : ContractingWith q (hmaps.restrict G _ _) :=
+    ⟨hsmall, hLip.mapsToRestrict hmaps⟩
+  obtain ⟨x, hx, hfix, -⟩ := ContractingWith.exists_fixedPoint'
+    Metric.isClosed_closedBall.isComplete hmaps hcontract
+    (Metric.mem_closedBall_self hα.le) (edist_ne_top _ _)
+  have hzero : f x = 0 := by
+    have h := sub_eq_self.mp hfix.eq
+    exact D.symm.injective (h.trans (map_zero _).symm)
+  exact ⟨x, hx, hzero, (bijective_and_norm_le_of_inverse_perturbation D (fderiv ℝ f x)
+    hInv hsmall (mul_le_mul_of_nonneg_left (hD ▸ hvar' hx) hK.le)).1⟩
 
 end NASC

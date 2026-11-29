@@ -3,6 +3,7 @@ module
 public import Mathlib.Analysis.CStarAlgebra.Matrix
 public import Mathlib.Analysis.Normed.Algebra.Spectrum
 
+import Mathlib.Analysis.Matrix.Order
 import Mathlib.Analysis.Normed.Algebra.GelfandFormula
 
 /-!
@@ -12,11 +13,14 @@ Topic-free linear algebra used by several files of the library.
 
 ## Main definitions
 
+* `NASC.det_symmTridiagonal_succ_succ`: determinant recurrence for symmetric tridiagonal matrices.
 * `NASC.symmTridiagonal d e n`: the symmetric tridiagonal matrix with diagonal `d` and
   off-diagonal `e`.
 
 ## Main results
 
+* `NASC.sum_mul_real_inner_nonneg_of_posSemidef`: nonnegativity of the Hilbert-space
+  form of a positive semidefinite matrix, using Mathlib’s matrix square root.
 * `NASC.l2_opNorm_unitary_mul_mul_conjTranspose`: unitary similarity preserves the Euclidean
   operator norm.
 * `NASC.tendsto_pow_atTop_nhds_zero_iff_spectralRadius_lt_one`: in a complex Banach algebra,
@@ -56,6 +60,70 @@ theorem symmTridiagonal_isSymm {R : Type*} [Zero R] (d e : ℕ → R) (n : ℕ) 
   ext i j
   simp only [Matrix.transpose_apply, symmTridiagonal_apply, eq_comm (a := j)]
   split_ifs <;> first | rfl | omega | (subst_vars; rfl)
+
+/-- Removing the last row and column of a symmetric tridiagonal matrix gives the
+leading tridiagonal section. -/
+theorem symmTridiagonal_submatrix_castSucc {R : Type*} [Zero R] (d e : ℕ → R) (n : ℕ) :
+    (symmTridiagonal d e (n + 1)).submatrix Fin.castSucc Fin.castSucc =
+      symmTridiagonal d e n := by
+  ext i j
+  simp only [Matrix.submatrix_apply, symmTridiagonal_apply, Fin.castSucc_inj, Fin.val_castSucc]
+
+/-- The cofactor deleting the last row and next-to-last column has a single nonzero entry
+in its last column, with the trailing off-diagonal entry at the bottom. The argument
+uses the same Laplace expansion as Mathlib's path-matrix recurrence. -/
+private theorem det_symmTridiagonal_submatrix_last_previous {R : Type*} [CommRing R]
+    (d e : ℕ → R) (n : ℕ) :
+    ((symmTridiagonal d e (n + 2)).submatrix Fin.castSucc
+      (Fin.castSucc (Fin.last n)).succAbove).det =
+      e (n + 1) * (symmTridiagonal d e n).det := by
+  let B := (symmTridiagonal d e (n + 2)).submatrix Fin.castSucc
+    (Fin.castSucc (Fin.last n)).succAbove
+  have hlast : B (Fin.last n) (Fin.last n) = e (n + 1) := by
+    simp [B, symmTridiagonal_apply, Fin.castSucc_ne_last]
+  have hzero (i : Fin n) : B i.castSucc (Fin.last n) = 0 := by
+    simp only [B, Matrix.submatrix_apply, Fin.succAbove_castSucc_self, Fin.succ_last,
+      symmTridiagonal_apply, Fin.castSucc_ne_last, Fin.val_castSucc, Fin.val_last, ite_false]
+    have hi := i.isLt
+    split_ifs <;> first | rfl | omega
+  have hminor : B.submatrix Fin.castSucc Fin.castSucc = symmTridiagonal d e n := by
+    ext i j
+    simp only [B, Matrix.submatrix_apply, Fin.succAbove_castSucc_of_lt _ _ j.castSucc_lt_last,
+      symmTridiagonal_apply, Fin.castSucc_inj, Fin.val_castSucc]
+  have hdet : B.det = e (n + 1) * (symmTridiagonal d e n).det := by
+    rw [Matrix.det_succ_column B (Fin.last n), Fin.sum_univ_castSucc]
+    simp only [Fin.succAbove_last, Fin.val_last, hlast, hzero, hminor, mul_zero, zero_mul,
+      Finset.sum_const_zero, zero_add, Even.neg_one_pow (⟨n, rfl⟩ : Even (n + n)), one_mul]
+  exact hdet
+
+/-- Expanding along the last row gives the determinant recurrence for a symmetric
+tridiagonal matrix, where the second term uses the square of the last off-diagonal entry.
+This adapts the path-matrix recurrence in Mathlib's Cartan matrix development. -/
+theorem det_symmTridiagonal_succ_succ {R : Type*} [CommRing R] (d e : ℕ → R) (n : ℕ) :
+    (symmTridiagonal d e (n + 2)).det =
+      d (n + 1) * (symmTridiagonal d e (n + 1)).det -
+        e (n + 1) ^ 2 * (symmTridiagonal d e n).det := by
+  rw [Matrix.det_succ_row _ (Fin.last (n + 1)), Fin.sum_univ_castSucc]
+  simp only [Fin.succAbove_last, symmTridiagonal_submatrix_castSucc, Fin.val_last,
+    Even.neg_one_pow (⟨n + 1, rfl⟩ : Even (n + 1 + (n + 1))), one_mul]
+  rw [Finset.sum_eq_single_of_mem (Fin.last n) (Finset.mem_univ _)]
+  · rw [det_symmTridiagonal_submatrix_last_previous, Fin.val_castSucc, Fin.val_last,
+      Odd.neg_one_pow ⟨n, by omega⟩]
+    have hnot : n + 1 + 1 ≠ n := by omega
+    simp only [symmTridiagonal_apply, Ne.symm (Fin.castSucc_ne_last _),
+      Fin.val_last, Fin.val_castSucc, ite_true, ite_false, hnot]
+    ring
+  · intro j _ hj
+    have hjlt : j.val < n := by
+      have hj' := Fin.val_ne_of_ne hj
+      have hjb := j.isLt
+      simp only [Fin.val_last] at hj'
+      omega
+    have hzero : symmTridiagonal d e (n + 2) (Fin.last (n + 1)) j.castSucc = 0 := by
+      simp only [symmTridiagonal_apply, Ne.symm (Fin.castSucc_ne_last _), Fin.val_castSucc,
+        Fin.val_last, ite_false]
+      split_ifs <;> first | rfl | omega
+    rw [hzero, mul_zero, zero_mul]
 
 /-- Unitary similarity preserves the Euclidean operator norm. -/
 theorem l2_opNorm_unitary_mul_mul_conjTranspose {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
@@ -117,5 +185,39 @@ theorem sq_sum_inner_le_sum_mul_sum_div {ι H : Type*} [NormedAddCommGroup H]
       rw [← sq_abs]
       exact pow_le_pow_left₀ (abs_nonneg _) (abs_real_inner_le_norm _ _) 2
     _ = w i * ‖a i‖ ^ 2 * (‖b i‖ ^ 2 / w i) := by field_simp [(hw i hi).ne']
+
+open scoped MatrixOrder in
+/-- A positive semidefinite matrix gives a nonnegative quadratic form on tuples in a real
+inner product space, using the inner product in place of real multiplication. -/
+theorem sum_mul_real_inner_nonneg_of_posSemidef {ι H : Type*} [Fintype ι]
+    [NormedAddCommGroup H] [InnerProductSpace ℝ H] {M : Matrix ι ι ℝ}
+    (hM : M.PosSemidef) (x : ι → H) :
+    0 ≤ ∑ i, ∑ j, M i j * inner ℝ (x i) (x j) := by
+  classical
+  let A := CFC.sqrt M
+  have hAt : Aᵀ = A := by
+    rw [← Matrix.conjTranspose_eq_transpose_of_trivial]
+    exact (Matrix.nonneg_iff_posSemidef.mp (CFC.sqrt_nonneg M)).isHermitian.eq
+  have hA : Aᵀ * A = M := by
+    rw [hAt, ← sq]
+    exact CFC.sq_sqrt M (Matrix.nonneg_iff_posSemidef.mpr hM)
+  have hentry (i j : ι) : M i j = ∑ k, A k i * A k j := by
+    have h := congrArg (fun P : Matrix ι ι ℝ ↦ P i j) hA.symm
+    simpa only [Matrix.mul_apply, Matrix.transpose_apply] using h
+  have hs :
+      (∑ k, ‖∑ i, A k i • x i‖ ^ 2) = ∑ k, ∑ i, ∑ j, A k i * A k j * inner ℝ (x i) (x j) := by
+    simp only [← real_inner_self_eq_norm_sq, sum_inner, inner_sum,
+      real_inner_smul_left, real_inner_smul_right]
+    refine Finset.sum_congr rfl fun k _ ↦ Finset.sum_congr rfl fun i _ ↦ ?_
+    exact Finset.sum_congr rfl fun j _ ↦ by
+      rw [real_inner_comm (x i) (x j)]
+      ring
+  calc
+    0 ≤ ∑ k, ‖∑ i, A k i • x i‖ ^ 2 := Finset.sum_nonneg fun _ _ ↦ sq_nonneg _
+    _ = ∑ k, ∑ i, ∑ j, A k i * A k j * inner ℝ (x i) (x j) := hs
+    _ = ∑ i, ∑ j, ∑ k, A k i * A k j * inner ℝ (x i) (x j) := by
+      rw [Finset.sum_comm]
+      exact Finset.sum_congr rfl fun _ _ ↦ Finset.sum_comm
+    _ = _ := by simp only [hentry, Finset.sum_mul]
 
 end NASC

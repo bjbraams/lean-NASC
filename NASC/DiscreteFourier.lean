@@ -170,12 +170,110 @@ theorem radixTwoTransform_succ (k : ℕ) (a : ℕ → ℂ) (j : ℕ) :
           (j % 2 ^ k) := by
   rfl
 
+/-- The even powers of a double-length Fourier root are powers of the half-length root. -/
+private theorem fourierRoot_double_pow (n m : ℕ) :
+    fourierRoot (n * 2) ^ (2 * m) = fourierRoot n ^ m := by
+  rw [fourierRoot_def, fourierRoot_def, ← Complex.exp_nat_mul, ← Complex.exp_nat_mul]
+  congr 1
+  push_cast
+  by_cases hn : (n : ℂ) = 0
+  · simp [hn]
+  · field_simp
+
+/-- Exponents in a Fourier power depend only on their residue modulo the transform length. -/
+private theorem fourierRoot_pow_mul_mod (n : ℕ) [NeZero n] (i j : ℕ) :
+    fourierRoot n ^ (i * (j % n)) = fourierRoot n ^ (i * j) := by
+  simp only [fourierRoot_pow, Nat.cast_mul, ZMod.natCast_mod]
+
 /-- **Gap 13.4.** The radix-two butterfly recursion computes the discrete
 Fourier sum at every frequency `j : ℕ` (the sum is `2 ^ k`-periodic in `j`). -/
 theorem radixTwoTransform_eq_sum (k : ℕ) (a : ℕ → ℂ) (j : ℕ) :
     radixTwoTransform k a j =
       ∑ i : Fin (2 ^ k), a i.val * fourierRoot (2 ^ k) ^ (i.val * j) := by
-  sorry
+  induction k generalizing a j with
+  | zero => simp [radixTwoTransform_zero]
+  | succ k ih =>
+    let : NeZero (2 ^ k : ℕ) := ⟨by positivity⟩
+    rw [radixTwoTransform_succ, ih, ih, pow_succ]
+    rw [← (finProdFinEquiv : Fin (2 ^ k) × Fin 2 ≃ Fin (2 ^ k * 2)).sum_comp,
+      Fintype.sum_prod_type]
+    simp only [Fin.sum_univ_two, finProdFinEquiv_apply_val, Fin.val_zero, Fin.val_one,
+      zero_add, fourierRoot_pow_mul_mod, Finset.mul_sum]
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun i _ ↦ ?_
+    rw [Nat.add_mul, one_mul, Nat.mul_assoc 2, pow_add, fourierRoot_double_pow]
+    rw [Nat.add_comm 1]
+    exact congrArg (_ + ·) (mul_left_comm _ _ _)
+
+/-- Evaluating a periodic Fourier mode at an equispaced node gives the cyclic character. -/
+private theorem fourier_sample_eq_stdAddChar {n : ℕ} [NeZero n] (j : ℕ) (l : ℤ) :
+    fourier l ((2 * Real.pi * j / n : ℝ) : AddCircle (2 * Real.pi)) =
+      ZMod.stdAddChar ((j : ZMod n) * (l : ZMod n)) := by
+  have hjl : (((j : ℤ) * l : ℤ) : ZMod n) = (j : ZMod n) * (l : ZMod n) := by
+    simp only [Int.cast_mul, Int.cast_natCast]
+  rw [fourier_coe_apply, ← hjl, ZMod.stdAddChar_coe]
+  congr 1
+  push_cast
+  field_simp [Real.pi_ne_zero]
+
+/-- At an equispaced node the inverse Fourier factor is the corresponding root power. -/
+private theorem fourierRoot_zpow_sample (n j : ℕ) (k : ℤ) :
+    fourierRoot n ^ ((j : ℤ) * k) =
+      fourier (-k) ((2 * Real.pi * j / n : ℝ) : AddCircle (2 * Real.pi)) := by
+  rw [fourierRoot_def, ← Complex.exp_int_mul, fourier_coe_apply]
+  congr 1
+  push_cast
+  field_simp [Real.pi_ne_zero]
+
+/-- The sample mean of a mode is one precisely for frequencies divisible by the sample count. -/
+private theorem sample_mean_fourier {n : ℕ} (hn : 0 < n) (l : ℤ) :
+    (n : ℂ)⁻¹ * (∑ j : Fin n, fourier l
+      ((2 * Real.pi * j.val / n : ℝ) : AddCircle (2 * Real.pi))) =
+      if (n : ℤ) ∣ l then 1 else 0 := by
+  classical
+  let : NeZero n := ⟨hn.ne'⟩
+  simp only [fourier_sample_eq_stdAddChar]
+  have hsum : (∑ j : Fin n, ZMod.stdAddChar ((j.val : ZMod n) * (l : ZMod n))) =
+      ∑ j : ZMod n, ZMod.stdAddChar (j * (l : ZMod n)) := by
+    refine Fintype.sum_equiv (ZMod.finEquiv n).toEquiv _ _ fun j ↦ ?_
+    have hj : (j.val : ZMod n) = ZMod.finEquiv n j := by
+      cases n with
+      | zero => exact j.elim0
+      | succ n => exact ZMod.natCast_zmod_val (n := n + 1) j
+    rw [hj]
+    rfl
+  rw [hsum, AddChar.sum_mulShift _ (ZMod.isPrimitive_stdAddChar n), ZMod.card]
+  simp only [ZMod.intCast_zmod_eq_zero_iff_dvd]
+  split_ifs
+  · exact inv_mul_cancel₀ (Nat.cast_ne_zero.mpr hn.ne')
+  · simp
+
+/-- Summing over the congruence class of a frequency amounts to summing over its
+integer shifts by the sampling period. -/
+private theorem tsum_ite_dvd_sub_eq (c : ℤ → ℂ) {n : ℕ} (hn : 0 < n) (k : ℤ) :
+    (∑' l : ℤ, if (n : ℤ) ∣ l - k then c l else 0) = ∑' l : ℤ, c (k + l * n) := by
+  classical
+  let S : Set ℤ := {l | (n : ℤ) ∣ l - k}
+  let g (l : ℤ) : S := ⟨k + l * n, by
+    simp only [S, mem_ofPred_eq, add_sub_cancel_left]
+    exact dvd_mul_left _ _⟩
+  have hg : Function.Bijective g := by
+    constructor
+    · intro l m h
+      apply mul_right_cancel₀ (Int.natCast_ne_zero.mpr hn.ne')
+      exact add_left_cancel (congrArg Subtype.val h)
+    · rintro ⟨l, hl⟩
+      obtain ⟨a, ha⟩ := hl
+      exact ⟨a, Subtype.ext (by dsimp only [g]; linarith only [ha])⟩
+  calc
+    _ = ∑' l : ℤ, S.indicator c l := by
+      apply tsum_congr
+      intro l
+      by_cases hl : (n : ℤ) ∣ l - k
+      · rw [ite_eq_left hl, indicator_of_mem hl]
+      · rw [ite_eq_right hl, indicator_of_notMem hl]
+    _ = ∑' l : S, c l.val := (tsum_subtype S c).symm
+    _ = _ := ((Equiv.ofBijective g hg).tsum_eq (fun l : S ↦ c l.val)).symm
 
 /-- **Gap 13.5.** Fourier sampling aliases exactly the congruent frequencies
 when the continuous Fourier coefficients on `[0, 2π]` (Mathlib's `fourierCoeffOn`) are
@@ -187,7 +285,46 @@ theorem fourierCoeffOn_aliasing (f : ℝ → ℂ) (hf : Continuous f)
     ((n : ℂ)⁻¹ * ∑ j : Fin n, f (2 * Real.pi * j.val / n) *
       fourierRoot n ^ ((j.val : ℤ) * k)) =
       ∑' l : ℤ, fourierCoeffOn Real.two_pi_pos f (k + l * n) := by
-  sorry
+  classical
+  let T := 2 * Real.pi
+  let : Fact (0 < T) := ⟨Real.two_pi_pos⟩
+  let F : C(AddCircle T, ℂ) := ⟨AddCircle.liftIco T 0 f,
+    AddCircle.liftIco_zero_continuous (by simpa [T] using (hper 0).symm) hf.continuousOn⟩
+  let c : ℤ → ℂ := fourierCoeffOn Real.two_pi_pos f
+  have hc (l : ℤ) : fourierCoeff F l = c l := by
+    simpa [F, c, T] using fourierCoeff_liftIco_eq (T := 2 * Real.pi) (a := 0) f l
+  have hsF : Summable (fourierCoeff F) := by
+    rw [funext hc]
+    exact hs.of_norm
+  let x (j : Fin n) := 2 * Real.pi * j.val / n
+  have hF (j : Fin n) : F (x j) = f (x j) := by
+    apply AddCircle.liftIco_coe_apply
+    have hn' : 0 < (n : ℝ) := Nat.cast_pos.mpr hn
+    have hj : (j.val : ℝ) < (n : ℝ) := Nat.cast_lt.mpr j.isLt
+    refine ⟨by dsimp only [x]; positivity, ?_⟩
+    simp only [zero_add, x, T, div_lt_iff₀ hn']
+    exact mul_lt_mul_of_pos_left hj Real.two_pi_pos
+  have hseries (j : Fin n) : Summable (fun l : ℤ ↦ c l * fourier l (x j : AddCircle T)) ∧
+      (∑' l, c l * fourier l (x j : AddCircle T)) = f (x j) := by
+    have h := has_pointwise_sum_fourier_series_of_summable hsF (x j : AddCircle T)
+    simp only [hc, smul_eq_mul, hF] at h
+    exact ⟨h.summable, h.tsum_eq⟩
+  have hsample (j : Fin n) : f (2 * Real.pi * j.val / n) =
+      ∑' l : ℤ, c l * fourier l (x j : AddCircle T) := (hseries j).2.symm
+  simp_rw [hsample, ← tsum_mul_right, ← Summable.tsum_finsetSum
+    (fun j _ ↦ (hseries j).1.mul_right _), ← tsum_mul_left]
+  calc
+    _ = ∑' l : ℤ, c l * ((n : ℂ)⁻¹ * ∑ j : Fin n, fourier (l - k) (x j : AddCircle T)) := by
+      apply tsum_congr
+      intro l
+      rw [mul_left_comm (c l) ((n : ℂ)⁻¹)]
+      simp only [Finset.mul_sum]
+      refine Finset.sum_congr rfl fun j _ ↦ ?_
+      rw [fourierRoot_zpow_sample, sub_eq_add_neg, fourier_add, mul_assoc]
+    _ = _ := by
+      dsimp only [x, T]
+      simp_rw [sample_mean_fourier hn, mul_ite, mul_one, mul_zero]
+      exact tsum_ite_dvd_sub_eq c hn k
 
 /-- **Gap 13.6.** The $2n$ equispaced samples determine the $2n$ coefficients
 in the half-open trigonometric frequency band. For `n = 0` both index types are empty. -/

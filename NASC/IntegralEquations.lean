@@ -6,6 +6,10 @@ public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
 public import Mathlib.Topology.ContinuousMap.Compact
 public import Mathlib.Algebra.Polynomial.Eval.Defs
 
+import Mathlib.Analysis.Normed.Operator.Compact.FredholmAlternative
+import Mathlib.Topology.ContinuousMap.Bounded.ArzelaAscoli
+import TauCeti.Analysis.Fredholm.CompactPerturbation
+
 /-!
 # Integral equations
 
@@ -13,8 +17,10 @@ Compactness of integral operators with continuous or weakly singular kernels, Fr
 compatibility and approximation, the projection method for second-kind equations, Nyström
 nodal equations, and collocation for Volterra equations on uniform and graded meshes. The
 compact-operator obstruction uses Mathlib's finite-dimensionality criterion from a totally
-bounded neighborhood. Scalars are `RCLike 𝕜` throughout; an integral operator on `C(X, 𝕜)` is
-given as a continuous linear map `A` together with the formula `A f x = ∫ K x y * f y ∂μ`.
+bounded neighborhood. The continuous-kernel compactness criterion uses Mathlib’s
+Arzelà–Ascoli theorem. Fredholm compatibility uses TauCeti's index theorem for compact
+perturbations of the identity. Over `RCLike 𝕜` an integral operator on `C(X, 𝕜)` is given as a
+continuous linear map `A` together with the formula `A f x = ∫ K x y * f y ∂μ`.
 
 ## Main definitions
 
@@ -51,7 +57,119 @@ theorem isCompactOperator_of_continuousKernel {𝕜 X : Type*} [RCLike 𝕜] [Me
     (K : C(X × X, 𝕜)) (A : C(X, 𝕜) →L[𝕜] C(X, 𝕜))
     (hA : ∀ f x, A f x = ∫ y, K (x, y) * f y ∂μ) :
     IsCompactOperator A := by
-  sorry
+  let e := ContinuousMap.isometryEquivBoundedOfCompact X 𝕜
+  let B := e '' (A '' Metric.closedBall 0 1)
+  have heq : UniformEquicontinuous (fun g : B ↦ (g.val : X → 𝕜)) := by
+    rw [Metric.uniformEquicontinuous_iff]
+    intro ε hε
+    let η := ε / (μ.real univ + 1)
+    have hη : 0 < η := div_pos hε (by positivity)
+    obtain ⟨δ, hδ, hK⟩ := Metric.uniformContinuous_iff.mp
+      (CompactSpace.uniformContinuous_of_continuous K.continuous) η hη
+    refine ⟨δ, hδ, fun x y hxy g ↦ ?_⟩
+    obtain ⟨_, ⟨f, hf, rfl⟩, hg⟩ := g.property
+    have hf' : ‖f‖ ≤ 1 := by simpa [Metric.mem_closedBall, dist_zero_right] using hf
+    have hI (t : X) : Integrable (fun z ↦ K (t, z) * f z) μ :=
+      Continuous.integrable_of_hasCompactSupport (by fun_prop) (.of_compactSpace _)
+    have hdiff : dist (g.val x) (g.val y) =
+        ‖∫ z, (K (x, z) - K (y, z)) * f z ∂μ‖ := by
+      simp only [← hg, e, ContinuousMap.isometryEquivBoundedOfCompact_apply,
+        BoundedContinuousFunction.mkOfCompact_apply, dist_eq_norm, hA,
+        ← integral_sub (hI x) (hI y), sub_mul]
+    rw [hdiff]
+    refine (norm_integral_le_of_norm_le_const (C := η) (ae_of_all _ fun z ↦ ?_)).trans_lt ?_
+    · have hz : dist (x, z) (y, z) < δ := by
+        simpa [Prod.dist_eq, max_lt_iff, hδ] using hxy
+      rw [norm_mul]
+      exact (mul_le_of_le_one_right (norm_nonneg _) ((f.norm_coe_le_norm z).trans hf')).trans
+        (by simpa only [dist_eq_norm] using (hK hz).le)
+    · dsimp only [η]
+      have hm : 0 ≤ μ.real (Set.univ : Set X) := by positivity
+      rw [div_mul_eq_mul_div, div_lt_iff₀ (by positivity : 0 < μ.real (Set.univ : Set X) + 1)]
+      linarith
+  have hcompact := BoundedContinuousFunction.arzela_ascoli
+    (Metric.closedBall (0 : 𝕜) ‖A‖) (isCompact_closedBall _ _) B (fun g x hg ↦ ?_)
+    heq.equicontinuous
+  · refine (isCompactOperator_iff_image_closedBall_subset_compact A.toLinearMap zero_lt_one).2
+      ⟨e.symm '' closure B, hcompact.image e.symm.isometry.continuous, ?_⟩
+    intro g hg
+    exact ⟨e g, subset_closure ⟨g, hg, rfl⟩, e.symm_apply_apply g⟩
+  · obtain ⟨_, ⟨f, hf, rfl⟩, rfl⟩ := hg
+    have hf' : ‖f‖ ≤ 1 := by simpa [Metric.mem_closedBall, dist_zero_right] using hf
+    simp only [Metric.mem_closedBall, dist_zero_right, e,
+      ContinuousMap.isometryEquivBoundedOfCompact_apply,
+      BoundedContinuousFunction.mkOfCompact_apply]
+    exact ((A f).norm_coe_le_norm x).trans (A.unit_le_opNorm f hf')
+
+/-- Integrating a continuous kernel on a compact space defines a continuous linear operator. -/
+theorem exists_continuousKernel_operator {𝕜 X : Type*} [RCLike 𝕜] [MetricSpace X]
+    [CompactSpace X] [MeasurableSpace X] [BorelSpace X] (μ : Measure X) [IsFiniteMeasure μ]
+    (K : C(X × X, 𝕜)) :
+    ∃ A : C(X, 𝕜) →L[𝕜] C(X, 𝕜), ∀ f x, A f x = ∫ y, K (x, y) * f y ∂μ := by
+  have hcont (f : C(X, 𝕜)) : Continuous (fun x ↦ ∫ y, K (x, y) * f y ∂μ) := by
+    apply continuousOn_univ.mp
+    exact continuousOn_integral_of_compact_support (k := Set.univ) (f := fun x y ↦ K (x, y) * f y)
+      isCompact_univ (K.continuous.mul (f.continuous.comp continuous_snd)).continuousOn
+      (fun _ _ _ h ↦ (h (mem_univ _)).elim)
+  have hI (f : C(X, 𝕜)) (x : X) : Integrable (fun y ↦ K (x, y) * f y) μ :=
+    Continuous.integrable_of_hasCompactSupport (by fun_prop) (.of_compactSpace _)
+  let A (f : C(X, 𝕜)) : C(X, 𝕜) := ⟨fun x ↦ ∫ y, K (x, y) * f y ∂μ, hcont f⟩
+  have hA (f : C(X, 𝕜)) (x : X) : A f x = ∫ y, K (x, y) * f y ∂μ := rfl
+  let L : C(X, 𝕜) →ₗ[𝕜] C(X, 𝕜) :=
+    { toFun := A
+      map_add' f g := by
+        ext x
+        simp only [hA, ContinuousMap.add_apply, mul_add, integral_add (hI f x) (hI g x)]
+      map_smul' a f := by
+        ext x
+        simp only [hA, ContinuousMap.smul_apply, smul_eq_mul, mul_left_comm _ a,
+          integral_const_mul, RingHom.id_apply] }
+  refine ⟨L.mkContinuous (‖K‖ * μ.real univ) (fun f ↦ ?_), fun f x ↦ hA f x⟩
+  refine (ContinuousMap.norm_le _ (by positivity)).mpr fun x ↦ ?_
+  have hnorm (y : X) : ‖K (x, y) * f y‖ ≤ ‖K‖ * ‖f‖ := by
+    rw [norm_mul]
+    exact mul_le_mul (K.norm_coe_le_norm _) (f.norm_coe_le_norm _) (norm_nonneg _) (norm_nonneg _)
+  calc
+    ‖A f x‖ ≤ (‖K‖ * ‖f‖) * μ.real univ := hA f x ▸
+      norm_integral_le_of_norm_le_const (ae_of_all _ hnorm)
+    _ = _ := mul_right_comm _ _ _
+
+/-- Cutting off an off-diagonal continuous kernel in a small tube gives a continuous
+kernel. The transition coefficient lies in `[0, 1]` and the kernel is unchanged
+outside the tube. -/
+private theorem exists_continuous_cutoffKernel {𝕜 X : Type*} [RCLike 𝕜] [MetricSpace X]
+    (K : X → X → 𝕜) (hK : ContinuousOn (Function.uncurry K) {p : X × X | p.1 ≠ p.2})
+    {δ : ℝ} (hδ : 0 < δ) :
+    ∃ (L : C(X × X, 𝕜)) (χ : X × X → ℝ), (∀ p, 0 ≤ χ p ∧ χ p ≤ 1) ∧
+      (∀ x y, L (x, y) = χ (x, y) • K x y) ∧
+      ∀ p, δ ≤ dist p.1 p.2 → χ p = 1 := by
+  let χ (p : X × X) := min 1 (max 0 (2 * dist p.1 p.2 / δ - 1))
+  have hχ : Continuous χ := by dsimp only [χ]; fun_prop
+  let L (p : X × X) : 𝕜 := χ p • K p.1 p.2
+  have hL : Continuous L := by
+    rw [continuous_iff_continuousAt]
+    intro p
+    by_cases hp : p.1 = p.2
+    · have hnear : {q : X × X | dist q.1 q.2 < δ / 2} ∈ 𝓝 p :=
+        (isOpen_lt continuous_dist continuous_const).mem_nhds (by
+          simp only [mem_ofPred_eq, hp, dist_self]
+          positivity)
+      have he : L =ᶠ[𝓝 p] fun _ ↦ 0 := by
+        apply Filter.Eventually.mono (p := fun q : X × X ↦ dist q.1 q.2 < δ / 2) hnear
+        intro q hq
+        have hzero : 2 * dist q.1 q.2 / δ - 1 ≤ 0 := by
+          rw [sub_nonpos, div_le_iff₀ hδ, one_mul]
+          exact (lt_div_iff₀' (by norm_num : (0 : ℝ) < 2)).mp hq |>.le
+        simp only [L, χ, max_eq_left hzero, min_eq_right zero_le_one, zero_smul]
+      exact (continuousAt_congr he).2 continuousAt_const
+    · exact hχ.continuousAt.smul (hK.continuousAt
+        ((isOpen_ne_fun continuous_fst continuous_snd).mem_nhds hp))
+  refine ⟨⟨L, hL⟩, χ, fun p ↦ ⟨le_min zero_le_one (le_max_left _ _), min_le_left _ _⟩,
+    fun _ _ ↦ rfl, fun p hp ↦ ?_⟩
+  have h1 : 1 ≤ 2 * dist p.1 p.2 / δ - 1 := by
+    rw [le_sub_iff_add_le, le_div_iff₀ hδ]
+    linarith only [hp]
+  exact min_eq_left (h1.trans (le_max_right _ _))
 
 /-- **Gap 21.1.** Compactness also follows for a kernel continuous off the
 diagonal when its integrable diagonal tails vanish uniformly. -/
@@ -64,7 +182,102 @@ theorem isCompactOperator_of_small_diagonal_tails {𝕜 X : Type*} [RCLike 𝕜]
       ∀ x, (∫ y in Metric.ball x δ, ‖K x y‖ ∂μ) ≤ ε)
     (hA : ∀ f x, A f x = ∫ y, K x y * f y ∂μ) :
     IsCompactOperator A := by
-  sorry
+  have hclosed := isClosed_setOfPred_isCompactOperator
+    (𝕜₁ := 𝕜) (𝕜₂ := 𝕜) (M₁ := C(X, 𝕜)) (M₂ := C(X, 𝕜)) (σ₁₂ := RingHom.id 𝕜)
+  have hclosure : A ∈ closure {B : C(X, 𝕜) →L[𝕜] C(X, 𝕜) | IsCompactOperator B} := by
+    rw [Metric.mem_closure_iff]
+    intro ε hε
+    obtain ⟨δ, hδ, hsmall⟩ := hsmall (ε / 2) (half_pos hε)
+    obtain ⟨L, χ, hχ, hL, hoff⟩ := exists_continuous_cutoffKernel K hK hδ
+    obtain ⟨B, hB⟩ := exists_continuousKernel_operator μ L
+    refine ⟨B, isCompactOperator_of_continuousKernel μ L B hB, ?_⟩
+    rw [dist_eq_norm]
+    refine lt_of_le_of_lt ((A - B).opNorm_le_bound (half_pos hε).le fun f ↦ ?_)
+      (half_lt_self hε)
+    refine (ContinuousMap.norm_le _ (by positivity)).mpr fun x ↦ ?_
+    have hIf : Integrable (fun y ↦ K x y * f y) μ :=
+      (hI x).mul_bdd f.continuous.aestronglyMeasurable
+        (ae_of_all _ (f.norm_coe_le_norm))
+    have hI' : Integrable (fun y ↦ L (x, y) * f y) μ :=
+      Continuous.integrable_of_hasCompactSupport (by fun_prop) (.of_compactSpace _)
+    have hbound (y : X) : ‖(K x y - L (x, y)) * f y‖ ≤
+        (Metric.ball x δ).indicator (fun z ↦ ‖K x z‖ * ‖f‖) y := by
+      by_cases hy : y ∈ Metric.ball x δ
+      · have hdiff : K x y - L (x, y) = (1 - χ (x, y)) • K x y := by
+          rw [hL, sub_smul, one_smul]
+        rw [indicator_of_mem hy, hdiff, norm_mul, norm_smul, Real.norm_eq_abs,
+          abs_of_nonneg (sub_nonneg.mpr (hχ _).2)]
+        calc
+          _ ≤ ‖K x y‖ * ‖f y‖ := by
+            apply mul_le_mul_of_nonneg_right _ (norm_nonneg _)
+            exact mul_le_of_le_one_left (norm_nonneg _) (sub_le_self _ (hχ _).1)
+          _ ≤ _ := mul_le_mul_of_nonneg_left (f.norm_coe_le_norm _) (norm_nonneg _)
+      · have hy' : δ ≤ dist x y := by simpa only [Metric.mem_ball, dist_comm y x, not_lt] using hy
+        simp only [indicator_of_notMem hy, hL, hoff (x, y) hy', one_smul, sub_self,
+          zero_mul, norm_zero, le_refl]
+    rw [sub_apply, ContinuousMap.sub_apply, hA, hB, ← integral_sub hIf hI']
+    simp only [← sub_mul]
+    calc
+      _ ≤ ∫ y, (Metric.ball x δ).indicator (fun z ↦ ‖K x z‖ * ‖f‖) y ∂μ :=
+        norm_integral_le_of_norm_le
+          (((hI x).norm.mul_const _).indicator Metric.isOpen_ball.measurableSet)
+          (ae_of_all _ hbound)
+      _ = (∫ y in Metric.ball x δ, ‖K x y‖ ∂μ) * ‖f‖ := by
+        rw [integral_indicator Metric.isOpen_ball.measurableSet, integral_mul_const]
+      _ ≤ _ := mul_le_mul_of_nonneg_right (hsmall x) (norm_nonneg _)
+  rwa [hclosed.closure_eq] at hclosure
+
+/-- A pairing that vanishes on a subspace descends to the quotient against the
+chosen subspace of the other variable. Nondegeneracy in that variable gives injectivity. -/
+theorem exists_quotient_pairing {𝕜 X Y : Type*} [Field 𝕜]
+    [AddCommGroup X] [Module 𝕜 X] [AddCommGroup Y] [Module 𝕜 Y]
+    (P : X →ₗ[𝕜] Y →ₗ[𝕜] 𝕜) (R : Submodule 𝕜 X) (S : Submodule 𝕜 Y)
+    (hvan : ∀ x ∈ R, ∀ y ∈ S, P x y = 0)
+    (hnd : ∀ y, (∀ x, P x y = 0) → y = 0) :
+    ∃ F : (X ⧸ R) →ₗ[𝕜] S →ₗ[𝕜] 𝕜, Function.Injective F.flip ∧
+      ∀ x y, F (R.mkQ x) y = P x y := by
+  let Q : X →ₗ[𝕜] S →ₗ[𝕜] 𝕜 := (P.flip.domRestrict S).flip
+  have hQ : R ≤ Q.ker := fun x hx ↦ LinearMap.mem_ker.mpr
+    (LinearMap.ext fun y ↦ hvan x hx y y.property)
+  let F := R.liftQ Q hQ
+  have hF (x : X) (y : S) : F (R.mkQ x) y = P x y := by
+    rw [Submodule.mkQ_apply, Submodule.liftQ_apply]
+    rfl
+  refine ⟨F, fun y z hyz ↦ Subtype.ext ?_, hF⟩
+  apply sub_eq_zero.mp
+  apply hnd
+  intro x
+  have he : F (R.mkQ x) y = F (R.mkQ x) z :=
+    congrArg (fun l : Module.Dual 𝕜 (X ⧸ R) ↦ l (R.mkQ x)) hyz
+  rw [hF, hF] at he
+  rw [map_sub, sub_eq_zero.mpr he]
+
+/-- Ranges and kernels of a pair of adjoint second-kind operators annihilate
+each other under the pairing. -/
+private theorem pairing_range_ker_one_sub {𝕜 X Y : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup X] [NormedSpace 𝕜 X] [NormedAddCommGroup Y] [NormedSpace 𝕜 Y]
+    (P : X →ₗ[𝕜] Y →ₗ[𝕜] 𝕜) (A : X →L[𝕜] X) (B : Y →L[𝕜] Y)
+    (hAB : ∀ x y, P (A x) y = P x (B y)) :
+    ∀ x ∈ (1 - A : X →L[𝕜] X).range, ∀ y ∈ (1 - B : Y →L[𝕜] Y).ker,
+      P x y = 0 := by
+  rintro _ ⟨x, rfl⟩ y hy
+  have hz : y - B y = 0 := LinearMap.mem_ker.mp hy
+  have hB : B y = y := (sub_eq_zero.mp hz).symm
+  have hx : (1 - A : X →L[𝕜] X) x = x - A x := rfl
+  simp only [ContinuousLinearMap.coe_coe, hx, map_sub, LinearMap.sub_apply, hAB, hB, sub_self]
+
+/-- The kernel and cokernel of a compact perturbation of the identity have
+equal finite dimensions, by TauCeti's index-zero theorem. -/
+private theorem finrank_ker_eq_finrank_quotient_range_one_sub {𝕜 X : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup X] [NormedSpace 𝕜 X] [CompleteSpace X]
+    {A : X →L[𝕜] X} (hA : IsCompactOperator A) :
+    Module.finrank 𝕜 (1 - A : X →L[𝕜] X).ker =
+      Module.finrank 𝕜 (X ⧸ (1 - A : X →L[𝕜] X).range) := by
+  have h : (Module.finrank 𝕜 (1 - A : X →L[𝕜] X).ker : ℤ) -
+      (Module.finrank 𝕜 (X ⧸ (1 - A : X →L[𝕜] X).range) : ℤ) = 0 :=
+    by simpa only [ContinuousLinearMap.index_eq_finrank_sub] using
+      ContinuousLinearMap.index_one_sub_eq_zero hA
+  exact_mod_cast sub_eq_zero.mp h
 
 /-- **Gap 21.2.** The normed dual-pair Fredholm compatibility condition for
 two compact operators adjoint with respect to a nondegenerate pairing. -/
@@ -76,7 +289,54 @@ theorem exists_fredholm_solution_iff_pairing {𝕜 X Y : Type*} [RCLike 𝕜]
     (hA : IsCompactOperator A) (hB : IsCompactOperator B)
     (hAB : ∀ x y, P (A x) y = P x (B y)) (f : X) :
     (∃ x, x - A x = f) ↔ ∀ y, B y = y → P f y = 0 := by
-  sorry
+  let R := (1 - A : X →L[𝕜] X).range
+  let S := (1 - B : Y →L[𝕜] Y).ker
+  let R' := (1 - B : Y →L[𝕜] Y).range
+  let S' := (1 - A : X →L[𝕜] X).ker
+  have hvan := pairing_range_ker_one_sub P A B hAB
+  constructor
+  · rintro ⟨x, rfl⟩ y hy
+    exact hvan _ ⟨x, rfl⟩ y (LinearMap.mem_ker.mpr (sub_eq_zero.mpr hy.symm))
+  · intro hf
+    obtain ⟨F, hFi, hF⟩ := exists_quotient_pairing P R S hvan hPY
+    have hvan' := pairing_range_ker_one_sub P.flip B A (fun y x ↦ (hAB x y).symm)
+    obtain ⟨F', hFi', _⟩ := exists_quotient_pairing P.flip R' S' hvan' hPX
+    have hAf := TauCeti.isFredholm_one_sub hA
+    have hBf := TauCeti.isFredholm_one_sub hB
+    let : FiniteDimensional 𝕜 (X ⧸ R) := hAf.finite_coker
+    let : FiniteDimensional 𝕜 (Y ⧸ R') := hBf.finite_coker
+    let : FiniteDimensional 𝕜 S := hBf.finite_ker
+    have hX : Module.finrank 𝕜 S' = Module.finrank 𝕜 (X ⧸ R) :=
+      finrank_ker_eq_finrank_quotient_range_one_sub hA
+    have hY : Module.finrank 𝕜 S = Module.finrank 𝕜 (Y ⧸ R') :=
+      finrank_ker_eq_finrank_quotient_range_one_sub hB
+    have hle := LinearMap.finrank_le_finrank_of_injective hFi
+    have hge := LinearMap.finrank_le_finrank_of_injective hFi'
+    rw [Subspace.dual_finrank_eq] at hle hge
+    have heq : Module.finrank 𝕜 S = Module.finrank 𝕜 (Module.Dual 𝕜 (X ⧸ R)) := by
+      rw [Subspace.dual_finrank_eq]
+      omega
+    have hs := (LinearMap.injective_iff_surjective_of_finrank_eq_finrank heq).mp hFi
+    have hmf : R.mkQ f = 0 := by
+      apply (Module.forall_dual_apply_eq_zero_iff 𝕜 _).mp
+      intro L
+      obtain ⟨y, rfl⟩ := hs L
+      have hy : y.val - B y.val = 0 := LinearMap.mem_ker.mp y.property
+      exact (hF f y).trans (hf y (sub_eq_zero.mp hy).symm)
+    have hfr : f ∈ R := (Submodule.Quotient.mk_eq_zero R).mp hmf
+    exact hfr
+
+/-- If the second-kind equation with a projected kernel has a right-hand side in the range of
+the projection, its solution also belongs to that range. -/
+private theorem projection_fixed_of_secondKind {𝕜 X : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup X] [NormedSpace 𝕜 X] (P K : X →L[𝕜] X)
+    (hproj : ∀ x, P (P x) = P x) {z : 𝕜} (hz : z ≠ 0) (y f : X)
+    (h : z • y - P (K y) = P f) : P y = y := by
+  have h' := congrArg P h
+  simp only [map_sub, map_smul, hproj] at h'
+  have he := h'.trans h.symm
+  simp only [sub_eq_add_neg] at he
+  exact (smul_right_injective X hz) (add_right_cancel he)
 
 /-- **Gap 21.5.** The projection method for a second-kind equation, with the
 discrete error bounded above and below by the original projection defect. -/
@@ -89,7 +349,125 @@ theorem exists_projection_secondKind_bounds {𝕜 X : Type*} [RCLike 𝕜]
     ∃ a b : ℝ, 0 < a ∧ 0 < b ∧ ∀ᶠ n in atTop, ∀ x : X,
       ∃! y : X, P n y = y ∧ z • y - P n (K y) = P n (z • x - K x) ∧
         a * ‖x - P n x‖ ≤ ‖x - y‖ ∧ ‖x - y‖ ≤ b * ‖x - P n x‖ := by
-  sorry
+  let D : X →L[𝕜] X := z • 1 - K
+  let Dn (n : ℕ) : X →L[𝕜] X := z • 1 - (P n).comp K
+  have hD : Tendsto Dn atTop (𝓝 D) := tendsto_const_nhds.sub hconv
+  have hdapply : (D : X → X) = fun x ↦ z • x - K x := rfl
+  have hU : IsUnit D := ContinuousLinearMap.isUnit_iff_bijective.mpr (hdapply.symm ▸ hres)
+  have hDn : ∀ᶠ n in atTop, IsUnit (Dn n) :=
+    hD.eventually (Units.isOpen.mem_nhds hU)
+  obtain ⟨u, hu⟩ := hU
+  have hi : ContinuousAt Ring.inverse D := hu ▸ NormedRing.inverse_continuousAt u
+  have hInv := (hi.tendsto.comp hD).norm
+  let M := ‖D‖ + 1
+  let C := ‖Ring.inverse D‖ + 1
+  have hM : 0 < M := by dsimp only [M]; positivity
+  have hC : 0 < C := by dsimp only [C]; positivity
+  have hz' : 0 < ‖z‖ := norm_pos_iff.mpr hz
+  refine ⟨‖z‖ / M, C * ‖z‖, div_pos hz' hM, mul_pos hC hz', ?_⟩
+  filter_upwards [hDn, hD.norm.eventually_le_const (lt_add_one ‖D‖),
+    hInv.eventually_le_const (lt_add_one ‖Ring.inverse D‖)] with n hn hnM hnC
+  obtain ⟨v, hv⟩ := hn
+  let U := ContinuousLinearEquiv.unitsEquiv 𝕜 X v
+  have hUeq : (U : X →L[𝕜] X) = Dn n := hv
+  have hUi : ‖(U.symm : X →L[𝕜] X)‖ ≤ C := by
+    dsimp only [Function.comp_apply] at hnC
+    rwa [← hUeq, ContinuousLinearMap.ringInverse_equiv, ContinuousLinearMap.inverse_equiv] at hnC
+  intro x
+  let y := U.symm (P n (D x))
+  have hy : Dn n y = P n (D x) := hUeq ▸ U.apply_symm_apply _
+  have hy' : z • y - P n (K y) = P n (z • x - K x) := hy
+  have herror : Dn n (x - y) = z • (x - P n x) := by
+    rw [map_sub, hy]
+    simp only [Dn, D, sub_apply, ContinuousLinearMap.comp_apply,
+      smul_apply, one_apply_eq_self, map_sub, map_smul, smul_sub]
+    abel
+  have hnorm : ‖Dn n (x - y)‖ = ‖z‖ * ‖x - P n x‖ := by rw [herror, norm_smul]
+  refine ⟨y, ⟨projection_fixed_of_secondKind (P n) K (hproj n) hz y _ hy', hy', ?_, ?_⟩, ?_⟩
+  · rw [div_mul_eq_mul_div, div_le_iff₀ hM, mul_comm _ M, ← hnorm]
+    exact (Dn n).le_of_opNorm_le hnM _
+  · have he : U.symm (Dn n (x - y)) = x - y := by simp only [← hUeq,
+      ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.symm_apply_apply]
+    rw [mul_assoc, ← hnorm]
+    simpa only [ContinuousLinearEquiv.coe_coe, he] using
+      (U.symm : X →L[𝕜] X).le_of_opNorm_le hUi (Dn n (x - y))
+  · intro y' hy'
+    apply U.injective
+    have hyy : Dn n y' = Dn n y := hy'.2.1.trans hy.symm
+    simpa only [← hUeq, ContinuousLinearEquiv.coe_coe] using hyy
+
+/-- The Fredholm alternative turns injectivity of a second-kind operator
+into invertibility when its kernel operator is compact. -/
+private theorem isUnit_one_sub_of_injective {𝕜 X : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup X] [NormedSpace 𝕜 X] [CompleteSpace X]
+    (A : X →L[𝕜] X) (hA : IsCompactOperator A)
+    (hinj : Function.Injective (fun x ↦ x - A x)) : IsUnit (1 - A) := by
+  rcases hA.hasEigenvalue_or_mem_resolventSet (one_ne_zero : (1 : 𝕜) ≠ 0) with he | hr
+  · obtain ⟨x, hx, hxn⟩ := (Submodule.ne_bot_iff _).mp (Module.End.hasEigenvalue_iff.mp he)
+    have hAx : A x = x := by
+      simpa only [ContinuousLinearMap.coe_coe, one_smul] using Module.End.mem_eigenspace_iff.mp hx
+    exact (hxn (hinj (by simp only [hAx, sub_self, map_zero]))).elim
+  · simpa only [spectrum.mem_resolventSet_iff, map_one] using hr
+
+/-- Strong convergence controls the images of a convergent sequence under a norm-bounded
+family of operators. -/
+theorem tendsto_apply_of_tendsto_strong_of_norm_le {ι 𝕜 X Y : Type*}
+    [NontriviallyNormedField 𝕜] [NormedAddCommGroup X] [NormedSpace 𝕜 X]
+    [NormedAddCommGroup Y] [NormedSpace 𝕜 Y] {l : Filter ι}
+    {B : ι → X →L[𝕜] Y} {A : X →L[𝕜] Y} {x : ι → X} {y : X}
+    (hstrong : Tendsto (fun i ↦ B i y) l (𝓝 (A y))) (hx : Tendsto x l (𝓝 y))
+    {M : ℝ} (hM : ∀ i, ‖B i‖ ≤ M) :
+    Tendsto (fun i ↦ B i (x i)) l (𝓝 (A y)) := by
+  have hzero : Tendsto (fun i ↦ B i (x i) - B i y) l (𝓝 0) := by
+    refine squeeze_zero_norm (a := fun i ↦ M * ‖x i - y‖) (fun i ↦ ?_) ?_
+    · simp only [← map_sub]
+      exact (B i).le_of_opNorm_le (hM i) _
+    · have hnorm : Tendsto (fun i ↦ ‖x i - y‖) l (𝓝 ‖y - y‖) :=
+        (hx.sub tendsto_const_nhds).norm
+      simpa only [sub_self, norm_zero, mul_zero] using
+        (tendsto_const_nhds : Tendsto (fun _ : ι ↦ M) l (𝓝 M)).mul hnorm
+  simpa only [sub_add_cancel, zero_add] using hzero.add hstrong
+
+/-- If a strongly convergent sequence of operators is collectively compact and its limit
+has no fixed unit vector, the differences from the identity are uniformly bounded below
+on the unit sphere from some index on. -/
+private theorem eventually_secondKind_unit_norm_lower_bound {𝕜 X : Type*}
+    [RCLike 𝕜] [NormedAddCommGroup X] [NormedSpace 𝕜 X]
+    (A : X →L[𝕜] X) (B : ℕ → X →L[𝕜] X)
+    (hinj : Function.Injective fun x ↦ x - A x)
+    {K : Set X} (hK : IsCompact K)
+    (hcollect : ∀ n, B n '' Metric.closedBall (0 : X) 1 ⊆ K)
+    (hstrong : ∀ x, Tendsto (fun n ↦ B n x) atTop (𝓝 (A x))) :
+    ∃ c > (0 : ℝ), ∀ᶠ n in atTop, ∀ x, ‖x‖ = 1 → c ≤ ‖x - B n x‖ := by
+  obtain ⟨M, hM, hKbound⟩ := hK.isBounded.subset_closedBall_lt 0 0
+  have hBnorm (n : ℕ) : ‖B n‖ ≤ M := by
+    refine ContinuousLinearMap.opNorm_le_of_unit_norm hM.le fun x hx ↦ ?_
+    have hmem : x ∈ Metric.closedBall (0 : X) 1 := by
+      simp only [Metric.mem_closedBall, dist_zero_right, hx, le_refl]
+    simpa only [Metric.mem_closedBall, dist_zero_right] using
+      hKbound (hcollect n ⟨x, hmem, rfl⟩)
+  by_contra! h
+  have hbad (k : ℕ) :
+      ∃ n, k ≤ n ∧ ∃ x, ‖x‖ = 1 ∧ ‖x - B n x‖ < (1 : ℝ) / (k + 1) :=
+    frequently_atTop.mp (h (1 / ((k : ℝ) + 1)) (by positivity)) k
+  choose n hn x hx hxb using hbad
+  have hmem (k : ℕ) : B (n k) (x k) ∈ K :=
+    hcollect (n k) ⟨x k, by simp only [Metric.mem_closedBall, dist_zero_right, hx, le_refl], rfl⟩
+  obtain ⟨y, _, φ, hφ, hlim⟩ := hK.tendsto_subseq hmem
+  have hsmall : Tendsto (fun k ↦ x k - B (n k) (x k)) atTop (𝓝 0) :=
+    squeeze_zero_norm (fun k ↦ (hxb k).le) tendsto_one_div_add_atTop_nhds_zero_nat
+  have hxlim : Tendsto (fun k ↦ x (φ k)) atTop (𝓝 y) := by
+    simpa only [Function.comp_apply, sub_add_cancel, zero_add] using
+      (hsmall.comp hφ.tendsto_atTop).add hlim
+  have hnlim : Tendsto (n ∘ φ) atTop atTop := by
+    exact (tendsto_atTop_mono hn tendsto_id).comp hφ.tendsto_atTop
+  have hAy := tendsto_apply_of_tendsto_strong_of_norm_le ((hstrong y).comp hnlim) hxlim
+    (fun k ↦ hBnorm (n (φ k)))
+  have hy : y = A y := tendsto_nhds_unique hlim hAy
+  have hyzero : y = 0 := hinj (by simp only [← hy, sub_self, map_zero])
+  have hynorm : ‖y‖ = 1 :=
+    tendsto_nhds_unique hxlim.norm (tendsto_const_nhds.congr fun k ↦ (hx (φ k)).symm)
+  simp only [hyzero, norm_zero, zero_ne_one] at hynorm
 
 /-- **Gap 21.7.** Collectively compact strong approximations have eventually
 invertible second-kind operators with uniformly bounded inverses. -/
@@ -102,7 +480,47 @@ theorem eventually_secondKind_boundedInverse {𝕜 X : Type*}
     (hstrong : ∀ x, Tendsto (fun n ↦ B n x) atTop (𝓝 (A x))) :
     ∃ C ≥ (0 : ℝ), ∀ᶠ n in atTop, ∃ U : X ≃L[𝕜] X,
       (U : X →L[𝕜] X) = 1 - B n ∧ ‖(U.symm : X →L[𝕜] X)‖ ≤ C := by
-  sorry
+  obtain ⟨K, hK, hcollect⟩ := hcollect
+  have hlimUnit := isUnit_one_sub_of_injective A hA hinj
+  have hlimInj := (ContinuousLinearMap.isUnit_iff_bijective.mp hlimUnit).injective
+  obtain ⟨c, hc, hevent⟩ :=
+    eventually_secondKind_unit_norm_lower_bound A B hlimInj hK hcollect hstrong
+  refine ⟨c⁻¹, inv_nonneg.mpr hc.le, ?_⟩
+  filter_upwards [hevent] with n hn
+  have hB : IsCompactOperator (B n) :=
+    (isCompactOperator_iff_image_closedBall_subset_compact (B n).toLinearMap one_pos).mpr
+      ⟨K, hK, hcollect n⟩
+  let D : X →L[𝕜] X := 1 - B n
+  have hlower (x : X) : c * ‖x‖ ≤ ‖D x‖ := by
+    by_cases hx : x = 0
+    · simp only [hx, norm_zero, map_zero, mul_zero, le_refl]
+    · have hx' : 0 < ‖x‖ := norm_pos_iff.mpr hx
+      let a : 𝕜 := algebraMap ℝ 𝕜 ‖x‖⁻¹
+      have ha : ‖a • x‖ = 1 := by
+        simp only [a, norm_smul, norm_algebraMap', Real.norm_eq_abs, abs_inv,
+          abs_of_nonneg (norm_nonneg x), inv_mul_cancel₀ hx'.ne']
+      have h := hn _ ha
+      have hDx : ‖D (a • x)‖ = ‖x‖⁻¹ * ‖D x‖ := by
+        simp only [map_smul, norm_smul, a, norm_algebraMap', Real.norm_eq_abs, abs_inv,
+          abs_of_nonneg (norm_nonneg x)]
+      have h' : c ≤ ‖x‖⁻¹ * ‖D x‖ := hDx ▸ h
+      rwa [← div_eq_inv_mul, le_div_iff₀ hx'] at h'
+  have hinj' : Function.Injective (fun x ↦ x - B n x) := by
+    intro x y hxy
+    have hD : D (x - y) = 0 := by rw [map_sub]; exact sub_eq_zero.mpr hxy
+    have h0 := hlower (x - y)
+    rw [hD, norm_zero] at h0
+    exact sub_eq_zero.mp (norm_eq_zero.mp (le_antisymm (nonpos_of_mul_nonpos_right h0 hc)
+      (norm_nonneg _)))
+  obtain ⟨w, hw⟩ := isUnit_one_sub_of_injective (B n) hB hinj'
+  let U := ContinuousLinearEquiv.unitsEquiv 𝕜 X w
+  refine ⟨U, hw, (U.symm : X →L[𝕜] X).opNorm_le_bound (inv_nonneg.mpr hc.le) fun x ↦ ?_⟩
+  have hUeq : (U : X →L[𝕜] X) = D := hw
+  have hx := hlower (U.symm x)
+  rw [← hUeq, ContinuousLinearEquiv.coe_coe, U.apply_symm_apply] at hx
+  have hdiv : ‖U.symm x‖ ≤ ‖x‖ / c := (le_div_iff₀ hc).2 (by
+    simpa only [mul_comm c] using hx)
+  simpa only [ContinuousLinearEquiv.coe_coe, div_eq_inv_mul] using hdiv
 
 /-- **Gap 21.8.** The Nyström nodal solves reconstruct continuous solutions and
 converge uniformly when the quadratures converge on continuous test functions. -/
