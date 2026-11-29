@@ -7,6 +7,7 @@ public import TauCeti.Analysis.PDE.DirichletProblem
 public import TauCeti.Analysis.Sobolev.Wkp.Basic
 public import TauCeti.Analysis.Sobolev.LipschitzDomain.Trace.Frontier
 
+import NASC.Support.Analysis
 import TauCeti.RingTheory.MvPolynomial.PoincareLemma
 
 /-!
@@ -24,7 +25,8 @@ Domains with a Lipschitz boundary live in `WithLp 2 (ℝ × E)`, the Euclidean p
 vertical axis and a finite-dimensional inner-product space `E`, as in TauCeti's trace theory.
 
 The polynomial exactness proof uses TauCeti's polynomial Poincaré lemma and homogeneous
-component identities.
+component identities. The scaled interpolation estimate uses Mathlib’s Lagrange
+unisolvence and affine derivative chain rule.
 
 ## Main definitions
 
@@ -139,6 +141,127 @@ theorem exists_poly_sobolev_error_le_of_convex {d k : ℕ}
         ‖u - p‖ ≤ C * ‖Wkp.iteratedGradient k u‖ := by
   sorry
 
+section LagrangeEstimate
+
+open Polynomial
+open scoped Polynomial
+
+/-- On fixed interpolation nodes, the iterated derivative of the interpolation
+polynomial is bounded by a fixed constant times the largest nodal value. -/
+theorem exists_norm_lagrange_iteratedDeriv_le {k : ℕ} (s : Fin (k + 1) → ℝ) (m : ℕ) :
+    ∃ C ≥ (0 : ℝ), ∀ (v : Fin (k + 1) → ℝ) (M : ℝ), 0 ≤ M →
+      (∀ i, ‖v i‖ ≤ M) → ∀ t ∈ Icc (0 : ℝ) 1,
+        ‖iteratedDeriv m (Lagrange.interpolate Finset.univ s v).eval t‖ ≤ C * M := by
+  classical
+  let b (i : Fin (k + 1)) := (derivative^[m]) (Lagrange.basis Finset.univ s i)
+  have hB (i : Fin (k + 1)) : ∃ C : ℝ, 0 ≤ C ∧
+      ∀ t ∈ Icc (0 : ℝ) 1, ‖(b i).eval t‖ ≤ C := by
+    obtain ⟨C, hC⟩ := (isCompact_Icc.image (b i).continuous.norm).bddAbove
+    exact ⟨max C 0, le_max_right _ _, fun t ht ↦ (hC ⟨t, ht, rfl⟩).trans (le_max_left _ _)⟩
+  choose C hC₀ hC using hB
+  refine ⟨∑ i, C i, Finset.sum_nonneg fun i _ ↦ hC₀ i, fun v M hM hv t ht ↦ ?_⟩
+  rw [iteratedDeriv_polynomial_eval, Lagrange.interpolate_apply, iterate_derivative_sum]
+  simp_rw [iterate_derivative_C_mul, eval_finsetSum, Polynomial.eval_mul, Polynomial.eval_C]
+  calc
+    _ ≤ ∑ i, ‖v i * (b i).eval t‖ := norm_sum_le _ _
+    _ ≤ ∑ i, C i * M := Finset.sum_le_sum fun i _ ↦ by
+      rw [norm_mul, mul_comm (C i)]
+      exact mul_le_mul (hv i) (hC i t ht) (norm_nonneg _) hM
+    _ = _ := (Finset.sum_mul _ _ _).symm
+
+/-- Interpolation on the unit interval loses at most a fixed factor in the
+error of any derivative of order at most the regularity index. -/
+theorem exists_reference_lagrange_derivative_bound {k r m : ℕ}
+    (s : Fin (k + 1) → ℝ) (hinj : Function.Injective s) (hs : ∀ i, s i ∈ Icc (0 : ℝ) 1)
+    (hr : r ≤ k + 1) (hm : m ≤ r) :
+    ∃ C ≥ (0 : ℝ), ∀ (f : ℝ → ℝ), ContDiff ℝ r f → ∀ M : ℝ, 0 ≤ M →
+      (∀ t ∈ Icc (0 : ℝ) 1, ‖iteratedDeriv r f t‖ ≤ M) →
+      ∀ t ∈ Icc (0 : ℝ) 1,
+        ‖iteratedDeriv m (fun x ↦ f x - (Lagrange.interpolate Finset.univ s (f ∘ s)).eval x) t‖ ≤
+          C * M := by
+  obtain ⟨A, hA₀, hA⟩ := exists_norm_lagrange_iteratedDeriv_le s m
+  refine ⟨1 + A, by positivity, fun f hf M hM hbound t ht ↦ ?_⟩
+  obtain ⟨T, hT, hTzero, hjet⟩ := exists_polynomial_jet_at_zero f r
+  let g (x : ℝ) := f x - T.eval x
+  have hTdiff : ContDiff ℝ r T.eval := contDiff_polynomial_eval _ _
+  have hg : ContDiff ℝ r g := hf.sub hTdiff
+  have hd (j : ℕ) (hj : j ≤ r) (x : ℝ) :
+      iteratedDeriv j g x = iteratedDeriv j f x - iteratedDeriv j T.eval x :=
+    iteratedDeriv_sub (hf.of_le (by exact_mod_cast hj)).contDiffAt
+      (hTdiff.of_le (by exact_mod_cast hj)).contDiffAt
+  have hzero (j : ℕ) (hj : j < r) : iteratedDeriv j g 0 = 0 := by
+    rw [hd j hj.le, hjet j hj, sub_self]
+  have hb (x : ℝ) (hx : x ∈ Icc (0 : ℝ) 1) : ‖iteratedDeriv r g x‖ ≤ M := by
+    by_cases h : r = 0
+    · rw [hd r le_rfl, hTzero h]
+      simpa only [h, iteratedDeriv_zero, Polynomial.eval_zero, sub_zero] using hbound x hx
+    · have hc : T.coeff r = 0 := coeff_eq_zero_of_natDegree_lt (by omega)
+      rw [hd r le_rfl, iteratedDeriv_polynomial_eval_of_natDegree_le T (by omega), hc,
+        mul_zero, sub_zero]
+      exact hbound x hx
+  have hsmall := norm_iteratedDeriv_le_of_zero_derivatives_at_zero hg hM hzero hb
+  have hdata (i : Fin (k + 1)) : ‖g (s i)‖ ≤ M := hsmall 0 (Nat.zero_le _) (s i) (hs i)
+  let Q := Lagrange.interpolate Finset.univ s (g ∘ s)
+  have hTdeg : T.degree < (Finset.univ : Finset (Fin (k + 1))).card := by
+    rw [Finset.card_univ, Fintype.card_fin]
+    exact lt_of_le_of_lt T.degree_le_natDegree (Nat.cast_lt.mpr (by omega))
+  have heq := Lagrange.eq_interpolate hinj.injOn hTdeg
+  have hQ : Q = Lagrange.interpolate Finset.univ s (f ∘ s) - T := by
+    rw [heq]
+    exact map_sub (Lagrange.interpolate Finset.univ s) _ _
+  have he : (fun x ↦ f x - (Lagrange.interpolate Finset.univ s (f ∘ s)).eval x) =
+      fun x ↦ g x - Q.eval x := by
+    funext x
+    simp only [hQ, g, Polynomial.eval_sub]
+    abel
+  have hsub : iteratedDeriv m (fun x ↦ g x - Q.eval x) t =
+      iteratedDeriv m g t - iteratedDeriv m Q.eval t :=
+    iteratedDeriv_sub (hg.of_le (by exact_mod_cast hm)).contDiffAt
+      (contDiff_polynomial_eval m Q).contDiffAt
+  rw [he, hsub]
+  rw [add_mul, one_mul]
+  exact (norm_sub_le _ _).trans (add_le_add (hsmall m hm t ht) (hA _ M hM hdata t ht))
+
+/-- Affine pullback of a Lagrange interpolant gives the interpolant on the reference nodes. -/
+theorem lagrange_interpolate_comp_affine {k : ℕ} {s : Fin (k + 1) → ℝ}
+    (hinj : Function.Injective s) {a h : ℝ} (hh : h ≠ 0) (f : ℝ → ℝ) :
+    let x := fun i ↦ a + h * s i
+    let F := fun t : ℝ ↦ f (a + h * t)
+    let P := Lagrange.interpolate Finset.univ x (f ∘ x)
+    let Q := Lagrange.interpolate Finset.univ s (F ∘ s)
+    P.comp (Polynomial.C a + Polynomial.C h * Polynomial.X) = Q := by
+  dsimp only
+  let x := fun i ↦ a + h * s i
+  let F := fun t : ℝ ↦ f (a + h * t)
+  let P := Lagrange.interpolate Finset.univ x (f ∘ x)
+  let Q := Lagrange.interpolate Finset.univ s (F ∘ s)
+  let L : ℝ[X] := Polynomial.C a + Polynomial.C h * Polynomial.X
+  change P.comp L = Q
+  have hx : Function.Injective x := fun i j he ↦ hinj
+    (mul_left_cancel₀ hh (add_left_cancel he))
+  have hL : L.natDegree ≤ 1 := by
+    dsimp only [L]
+    refine (natDegree_add_le _ _).trans (max_le (by simp only [natDegree_C, zero_le])
+      (natDegree_mul_le.trans ?_))
+    simp only [natDegree_C, natDegree_X, zero_add, le_refl]
+  have hP : P.natDegree < k + 1 := by
+    have hpdeg : P.degree < ((k + 1 : ℕ) : WithBot ℕ) := by
+      simpa only [Finset.card_univ, Fintype.card_fin] using
+        Lagrange.degree_interpolate_lt (s := Finset.univ) (f ∘ x) hx.injOn
+    by_cases hzero : P = 0
+    · simpa only [hzero, natDegree_zero] using Nat.succ_pos k
+    · exact (natDegree_lt_iff_degree_lt hzero).mpr hpdeg
+  -- Mathlib’s unisolvence applies to the pulled-back polynomial.
+  apply Lagrange.eq_interpolate_of_eval_eq (r := F ∘ s) hinj.injOn
+  · rw [Finset.card_univ, Fintype.card_fin]
+    refine lt_of_le_of_lt (P.comp L).degree_le_natDegree (Nat.cast_lt.mpr ?_)
+    refine natDegree_comp_le.trans_lt ?_
+    exact (mul_le_mul' le_rfl hL).trans_lt (by simpa only [mul_one] using hP)
+  · intro i _
+    simp only [eval_comp, L, Polynomial.eval_add, Polynomial.eval_mul,
+      Polynomial.eval_C, Polynomial.eval_X]
+    exact Lagrange.eval_interpolate_at_node _ hx.injOn (Finset.mem_univ i)
+
 /-- **Gap 18.10.** Scaled interpolation of a one-dimensional affine element,
 for fixed reference nodes and derivative error measured in the supremum norm. At
 `r = m = 0` this is the Lebesgue-constant bound for continuous functions. -/
@@ -150,7 +273,55 @@ theorem exists_scaled_lagrange_derivative_bound {k r m : ℕ}
       let P := Lagrange.interpolate Finset.univ x (f ∘ x)
       ∀ y ∈ Icc a (a + h), |iteratedDeriv m (fun z ↦ f z - P.eval z) y| ≤
         C * h ^ (r - m) * intervalError a (a + h) (iteratedDeriv r f) := by
-  sorry
+  obtain ⟨K, hK, hbound⟩ := exists_reference_lagrange_derivative_bound s hinj hs hr' hm
+  refine ⟨K, hK, fun a h hh f hf ↦ ?_⟩
+  dsimp only
+  let F := fun t : ℝ ↦ f (a + h * t)
+  let x := fun i ↦ a + h * s i
+  let P := Lagrange.interpolate Finset.univ x (f ∘ x)
+  let Q := Lagrange.interpolate Finset.univ s (F ∘ s)
+  have hQ : P.comp (Polynomial.C a + Polynomial.C h * Polynomial.X) = Q :=
+    lagrange_interpolate_comp_affine hinj hh.ne' f
+  have hF : ContDiff ℝ r F :=
+    hf.comp (contDiff_const.add (contDiff_const.mul contDiff_id))
+  let M := intervalError a (a + h) (iteratedDeriv r f)
+  have hb (z : ℝ) (hz : z ∈ Icc a (a + h)) : ‖iteratedDeriv r f z‖ ≤ M := by
+    rw [Real.norm_eq_abs, show M = intervalError a (a + h) (iteratedDeriv r f) from rfl,
+      intervalError_def]
+    have hcont : Continuous (iteratedDeriv r f) := hf.continuous_iteratedDeriv r le_rfl
+    exact le_csSup ((isCompact_Icc.image hcont.abs).bddAbove) ⟨z, hz, rfl⟩
+  have hM : 0 ≤ M := (norm_nonneg _).trans (hb a ⟨le_rfl, by linarith⟩)
+  have hB (t : ℝ) (ht : t ∈ Icc (0 : ℝ) 1) :
+      ‖iteratedDeriv r F t‖ ≤ h ^ r * M := by
+    have heq : iteratedDeriv r F t = h ^ r * iteratedDeriv r f (a + h * t) :=
+      iteratedDeriv_comp_add_mul hf a h t
+    rw [heq, norm_mul, Real.norm_eq_abs (h ^ r), abs_of_nonneg (by positivity)]
+    exact mul_le_mul_of_nonneg_left (hb _ ⟨by nlinarith only [ht.1, hh],
+      by nlinarith only [mul_le_mul_of_nonneg_left ht.2 hh.le]⟩) (by positivity)
+  intro y hy
+  let t := (y - a) / h
+  have ht : t ∈ Icc (0 : ℝ) 1 :=
+    ⟨div_nonneg (sub_nonneg.mpr hy.1) hh.le,
+      (div_le_one hh).mpr (by linarith only [hy.2])⟩
+  have hty : a + h * t = y := by dsimp only [t]; field_simp; ring
+  let e := fun z ↦ f z - P.eval z
+  have he : ContDiff ℝ m e := (hf.of_le (by exact_mod_cast hm)).sub (contDiff_polynomial_eval m P)
+  have hE : (fun z ↦ F z - Q.eval z) = fun z ↦ e (a + h * z) := by
+    funext z
+    simp only [← hQ, e, F, eval_comp, Polynomial.eval_add, Polynomial.eval_mul,
+      Polynomial.eval_C, Polynomial.eval_X]
+  have hz := hbound F hF _ (mul_nonneg (by positivity) hM) hB t ht
+  rw [hE, iteratedDeriv_comp_add_mul he, hty, norm_mul, Real.norm_eq_abs,
+    abs_of_nonneg (by positivity)] at hz
+  apply le_of_mul_le_mul_left _ (pow_pos hh m)
+  calc
+    _ ≤ K * (h ^ r * M) := hz
+    _ = h ^ m * (K * h ^ (r - m) * M) := by
+      have heq : h ^ r = h ^ m * h ^ (r - m) := by rw [← pow_add, Nat.add_sub_of_le hm]
+      rw [heq]
+      ring
+
+end LagrangeEstimate
 
 /-- **Gap 18.11.** A uniform linear-element quasi-interpolant obtained by dual
 cell moments. These moments are defined on weak Sobolev representatives. -/

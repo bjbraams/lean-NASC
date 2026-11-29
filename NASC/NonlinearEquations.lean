@@ -1,8 +1,9 @@
 module
 
 public import Mathlib.Analysis.InnerProductSpace.PiL2
-public import Mathlib.Analysis.Calculus.IteratedDeriv.Lemmas
+public import NASC.NonlinearEquations.Scalar
 
+import Mathlib.Analysis.InnerProductSpace.Calculus
 import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import NASC.Support.Analysis
 
@@ -13,7 +14,8 @@ Bisection, secant and Newton convergence (local quadratic convergence, Newton--K
 damped and inexact Newton), Gauss--Newton, tangent predictors, and forward and reverse mode
 algorithmic differentiation of register programs. See section 8 of the gap catalogue.
 The local error estimates use Mathlib's integrated derivative bound and Neumann-series
-invertibility criterion.
+invertibility criterion. Damped Newton convergence uses Mathlib's continuity of inversion
+at units in a normed ring and the squared-norm derivative in a real inner product space.
 
 ## Main definitions
 
@@ -46,105 +48,6 @@ noncomputable section
 namespace NASC
 
 open Filter Set
-
-/-- One bisection step, selecting the half whose left endpoint still has negative value. -/
-def bisect (f : ℝ → ℝ) (ab : ℝ × ℝ) : ℝ × ℝ :=
-  let m := (ab.1 + ab.2) / 2
-  if f m < 0 then (m, ab.2) else (ab.1, m)
-
-/-- The defining formula for one bisection step. -/
-theorem bisect_def (f : ℝ → ℝ) (ab : ℝ × ℝ) :
-    bisect f ab = if f ((ab.1 + ab.2) / 2) < 0 then ((ab.1 + ab.2) / 2, ab.2)
-      else (ab.1, (ab.1 + ab.2) / 2) := by
-  unfold bisect
-  rfl
-
-/-- One bisection step keeps the sign conditions, halves the width and nests the interval. -/
-theorem bisect_spec {f : ℝ → ℝ} {ab : ℝ × ℝ} (h : ab.1 ≤ ab.2) (h₁ : f ab.1 < 0)
-    (h₂ : 0 ≤ f ab.2) :
-    (bisect f ab).1 ≤ (bisect f ab).2 ∧ f (bisect f ab).1 < 0 ∧ 0 ≤ f (bisect f ab).2 ∧
-      (bisect f ab).2 - (bisect f ab).1 = (ab.2 - ab.1) / 2 ∧
-      Icc (bisect f ab).1 (bisect f ab).2 ⊆ Icc ab.1 ab.2 := by
-  rw [bisect_def]
-  split
-  · exact ⟨by linarith only [h], ‹_›, h₂, by ring, Icc_subset_Icc_left (by linarith only [h])⟩
-  · exact ⟨by linarith only [h], h₁, le_of_not_gt ‹_›, by ring,
-      Icc_subset_Icc_right (by linarith only [h])⟩
-
-/-- The bisection iterates keep the sign conditions and have geometric width. -/
-theorem bisect_iterate_spec {f : ℝ → ℝ} {a b : ℝ} (hab : a ≤ b) (ha : f a < 0) (hb : 0 ≤ f b)
-    (k : ℕ) :
-    ((bisect f)^[k] (a, b)).1 ≤ ((bisect f)^[k] (a, b)).2 ∧ f ((bisect f)^[k] (a, b)).1 < 0 ∧
-      0 ≤ f ((bisect f)^[k] (a, b)).2 ∧
-      ((bisect f)^[k] (a, b)).2 - ((bisect f)^[k] (a, b)).1 = (b - a) / 2 ^ k := by
-  induction k with
-  | zero => exact ⟨hab, ha, hb, by norm_num⟩
-  | succ k ih =>
-    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih
-    obtain ⟨g₁, g₂, g₃, g₄, -⟩ := bisect_spec h₁ h₂ h₃
-    rw [Function.iterate_succ_apply']
-    exact ⟨g₁, g₂, g₃, by rw [g₄, h₄, pow_succ, div_div]⟩
-
-/-- **Gap 8.3.** Nested bisection intervals contain a common root, with exact geometric
-width and midpoint error. -/
-theorem exists_bisection_root {f : ℝ → ℝ} {a b : ℝ} (hab : a ≤ b)
-    (hf : ContinuousOn f (Icc a b)) (ha : f a < 0) (hb : 0 < f b) :
-    ∃ z ∈ Icc a b, f z = 0 ∧ ∀ k : ℕ,
-      let ab := (bisect f)^[k] (a, b)
-      z ∈ Icc ab.1 ab.2 ∧ f ab.1 < 0 ∧ 0 ≤ f ab.2 ∧
-        ab.2 - ab.1 = (b - a) / 2 ^ k ∧ |(ab.1 + ab.2) / 2 - z| ≤ (b - a) / 2 ^ (k + 1) := by
-  let p := fun k : ℕ ↦ (bisect f)^[k] (a, b)
-  let J := fun k ↦ Icc (p k).1 (p k).2
-  have hs := bisect_iterate_spec hab ha hb.le
-  have hJ (k : ℕ) : J (k + 1) ⊆ J k := by
-    dsimp only [J, p]
-    rw [Function.iterate_succ_apply']
-    exact (bisect_spec (hs k).1 (hs k).2.1 (hs k).2.2.1).2.2.2.2
-  have habJ (k : ℕ) : J k ⊆ Icc a b := antitone_nat_of_succ_le hJ (Nat.zero_le k)
-  let R := fun k ↦ J k ∩ f ⁻¹' {0}
-  have hclosed (k : ℕ) : IsClosed (R k) :=
-    (hf.mono (habJ k)).preimage_isClosed_of_isClosed isClosed_Icc isClosed_singleton
-  have hne (k : ℕ) : (R k).Nonempty := by
-    obtain ⟨z, hz, hzero⟩ := intermediate_value_Icc (hs k).1 (hf.mono (habJ k))
-      (mem_Icc.mpr ⟨(hs k).2.1.le, (hs k).2.2.1⟩ : (0 : ℝ) ∈ Icc (f (p k).1) (f (p k).2))
-    exact ⟨z, hz, hzero⟩
-  obtain ⟨z, hz⟩ := IsCompact.nonempty_iInter_of_sequence_nonempty_isCompact_isClosed R
-    (fun k ↦ inter_subset_inter_left _ (hJ k)) hne
-    (isCompact_Icc.of_isClosed_subset (hclosed 0) inter_subset_left) hclosed
-  have hzR := mem_iInter.mp hz
-  refine ⟨z, (hzR 0).1, (hzR 0).2, fun k ↦ ?_⟩
-  refine ⟨(hzR k).1, (hs k).2.1, (hs k).2.2.1, (hs k).2.2.2, ?_⟩
-  have hbounds : (p k).1 ≤ z ∧ z ≤ (p k).2 := (hzR k).1
-  rw [pow_succ, ← div_div, ← (hs k).2.2.2]
-  exact abs_le.mpr ⟨by linarith [hbounds.2], by linarith [hbounds.1]⟩
-
-/-- One secant step, holding the current point fixed after an exact zero. -/
-def secantStep (f : ℝ → ℝ) (x : ℝ × ℝ) : ℝ × ℝ :=
-  (x.2, if f x.2 = 0 then x.2 else x.2 - f x.2 * (x.2 - x.1) / (f x.2 - f x.1))
-
-/-- The defining formula for one secant step. -/
-theorem secantStep_def (f : ℝ → ℝ) (x : ℝ × ℝ) :
-    secantStep f x =
-      (x.2, if f x.2 = 0 then x.2 else x.2 - f x.2 * (x.2 - x.1) / (f x.2 - f x.1)) := by
-  unfold secantStep
-  rfl
-
-/-- **Gap 8.4.** A nonvanishing derivative and the local curvature bound imply the
-golden-ratio error estimate for the secant iteration. The constant `M` is nonnegative by
-`hbound` at `s = t = a`. -/
-theorem secant_error_le_rpow {f : ℝ → ℝ} {z a b r M : ℝ}
-    (hf : ∀ x ∈ Icc (z - r) (z + r), ContDiffAt ℝ 2 f x) (hz : f z = 0)
-    (ha : a ∈ Icc (z - r) (z + r)) (hb : b ∈ Icc (z - r) (z + r)) (hab : a ≠ b)
-    (hsmall : r * M < 1)
-    (hne : ∀ x ∈ Icc (z - r) (z + r), deriv f x ≠ 0)
-    (hbound : ∀ s ∈ Icc (z - r) (z + r), ∀ t ∈ Icc (z - r) (z + r),
-      |iteratedDeriv 2 f s / (2 * deriv f t)| ≤ M) :
-    let p := (1 + Real.sqrt 5) / 2
-    let E := max (M * |a - z|) ((M * |b - z|) ^ (1 / p))
-    let x := fun k ↦ ((secantStep f)^[k] (a, b)).1
-    (∀ k : ℕ, x k ∈ Icc (z - r) (z + r) ∧ M * |x k - z| ≤ E ^ (p ^ k)) ∧
-      Tendsto x atTop (nhds z) := by
-  sorry
 
 section Newton
 
@@ -318,6 +221,65 @@ theorem exists_newtonKantorovich_root [CompleteSpace E] {F : Type*}
         ∀ y ∈ Metric.ball x₀ r₁, f y = 0 → y = z) := by
   sorry
 
+/-- The Newton correction varies continuously near a point with an invertible derivative. -/
+private theorem continuousAt_newtonCorrection {H : Type*} [NormedAddCommGroup H]
+    [NormedSpace ℝ H] [CompleteSpace H] {f : H → H} {z : H}
+    (hf : ContDiff ℝ 1 f) (hz : Function.Bijective (fderiv ℝ f z)) :
+    ContinuousAt (fun y ↦ Function.invFun (fderiv ℝ f y) (f y)) z := by
+  let A := fderiv ℝ f
+  have hA : ContinuousAt A z := (hf.continuous_fderiv (by norm_num)).continuousAt
+  have hU : IsUnit (A z) := ContinuousLinearMap.isUnit_iff_bijective.mpr hz
+  have hInv := NormedRing.inverse_continuousAt hU.unit
+  rw [hU.unit_spec] at hInv
+  have hcont := (hInv.comp hA).clm_apply (hf.continuous.continuousAt (x := z))
+  apply hcont.congr
+  filter_upwards [hA.tendsto (Units.isOpen.eventually_mem hU)] with y hy
+  obtain ⟨u, hu⟩ := hy
+  have hbij : Function.Bijective (A y) :=
+    ContinuousLinearMap.isUnit_iff_bijective.mp (hu ▸ u.isUnit)
+  apply hbij.injective
+  rw [Function.rightInverse_invFun hbij.surjective]
+  change A y (Ring.inverse (A y) (f y)) = f y
+  rw [← hu, Ring.inverse_unit, ← mul_apply_eq_comp, ← Units.val_mul,
+    mul_inv_cancel, Units.val_one, one_apply_eq_self]
+
+/-- A sufficiently short dyadic step along the Newton direction strictly passes the
+squared-residual Armijo test at a point with nonzero residual. -/
+private theorem exists_dyadic_armijo_lt {H : Type*} [NormedAddCommGroup H]
+    [InnerProductSpace ℝ H] {f : H → H} {z d : H} {σ : ℝ}
+    (hf : DifferentiableAt ℝ f z) (hd : fderiv ℝ f z d = f z)
+    (hz : f z ≠ 0) (hσ : σ < 1) :
+    ∃ j : ℕ, ‖f (z - ((2 : ℝ)⁻¹ ^ j) • d)‖ ^ 2 <
+      (1 - σ * (2 : ℝ)⁻¹ ^ j) * ‖f z‖ ^ 2 := by
+  let g (t : ℝ) := ‖f (z - t • d)‖ ^ 2 - (1 - σ * t) * ‖f z‖ ^ 2
+  have hline : HasDerivAt (fun t : ℝ ↦ z - t • d) (-d) 0 := by
+    simpa only [one_smul] using ((hasDerivAt_id' (0 : ℝ)).smul_const d).const_sub z
+  have hfun : HasDerivAt (fun t : ℝ ↦ f (z - t • d)) (-f z) 0 := by
+    change HasDerivAt (f ∘ fun t : ℝ ↦ z - t • d) (-f z) 0
+    simpa only [zero_smul, sub_zero, map_neg, hd] using
+      (hf.hasFDerivAt.comp_hasDerivAt_of_eq 0 hline (by simp : z = z - (0 : ℝ) • d))
+  have htest : HasDerivAt (fun t : ℝ ↦ (1 - σ * t) * ‖f z‖ ^ 2) (-σ * ‖f z‖ ^ 2) 0 := by
+    simpa only [zero_sub, id_eq, mul_one, Pi.sub_apply] using
+      ((hasDerivAt_const 0 (1 : ℝ)).sub ((hasDerivAt_id 0).const_mul σ)).mul_const (‖f z‖ ^ 2)
+  have hderiv : HasDerivAt g ((σ - 2) * ‖f z‖ ^ 2) 0 := by
+    convert hfun.norm_sq.sub htest using 1
+    simp only [zero_smul, sub_zero, inner_neg_right, real_inner_self_eq_norm_sq]
+    ring
+  have hneg : (σ - 2) * ‖f z‖ ^ 2 < 0 :=
+    mul_neg_of_neg_of_pos (by linarith) (sq_pos_of_pos (norm_pos_iff.mpr hz))
+  have hlim :
+      Tendsto (slope g 0) (nhdsWithin 0 (Ioi 0)) (nhds ((σ - 2) * ‖f z‖ ^ 2)) :=
+    (hasDerivAt_iff_tendsto_slope.mp hderiv).mono_left (nhdsGT_le_nhdsNE _)
+  have hpow : Tendsto (fun j : ℕ ↦ (2 : ℝ)⁻¹ ^ j) atTop (nhdsWithin 0 (Ioi 0)) :=
+    tendsto_nhdsWithin_iff.mpr
+      ⟨tendsto_pow_atTop_nhds_zero_of_lt_one (by norm_num) (by norm_num),
+        Eventually.of_forall fun j ↦ by exact pow_pos (by norm_num) j⟩
+  obtain ⟨j, hj⟩ := ((hlim.comp hpow).eventually_lt_const hneg).exists
+  change slope g 0 ((2 : ℝ)⁻¹ ^ j) < 0 at hj
+  have hg₀ : g 0 = 0 := by simp [g]
+  rw [slope_def_field, hg₀, sub_zero, sub_zero] at hj
+  exact ⟨j, sub_neg.mp (neg_of_div_neg_left hj (pow_nonneg (by norm_num) j))⟩
+
 /-- **Gap 8.8.** Any damped Newton sequence with Armijo backtracking on the squared
 residual has only zeros as cluster points under the compact-level-set hypotheses. -/
 theorem eq_zero_of_mapClusterPt_dampedNewton {n : ℕ}
@@ -333,7 +295,55 @@ theorem eq_zero_of_mapClusterPt_dampedNewton {n : ℕ}
         ‖f (y j)‖ ^ 2 ≤ (1 - σ * (2 : ℝ)⁻¹ ^ j) * ‖f (x k)‖ ^ 2 ∧
         ∀ i < j, (1 - σ * (2 : ℝ)⁻¹ ^ i) * ‖f (x k)‖ ^ 2 < ‖f (y i)‖ ^ 2)
     (hz : MapClusterPt z atTop x) : f z = 0 := by
-  sorry
+  let r (y : EuclideanSpace ℝ (Fin n)) := ‖f y‖ ^ 2
+  let d (y : EuclideanSpace ℝ (Fin n)) := Function.invFun (fderiv ℝ f y) (f y)
+  let t (j : ℕ) : ℝ := (2 : ℝ)⁻¹ ^ j
+  let trial (j : ℕ) (y : EuclideanSpace ℝ (Fin n)) := y - t j • d y
+  have ht (j : ℕ) : 0 < t j := pow_pos (by norm_num) _
+  have hr (y : EuclideanSpace ℝ (Fin n)) : 0 ≤ r y := sq_nonneg _
+  have hm : Antitone (fun j ↦ r (x j)) := by
+    apply antitone_nat_of_succ_le
+    intro k
+    obtain ⟨j, he, hdec, _⟩ := hstep k
+    have hbound : r (x (k + 1)) ≤ (1 - σ * t j) * r (x k) := by
+      rw [he]
+      exact hdec
+    nlinarith only [hbound, mul_nonneg (mul_nonneg hσ.le (ht j).le) (hr (x k))]
+  have hx (k : ℕ) : x k ∈ {y | ‖f y‖ ≤ ‖f (x 0)‖} :=
+    (sq_le_sq₀ (norm_nonneg _) (norm_nonneg _)).mp (hm (Nat.zero_le k))
+  have hzD := hD z (hK.isClosed.mem_of_mapClusterPt hz (Eventually.of_forall hx))
+  by_contra hz₀
+  have hd := Function.rightInverse_invFun hzD.surjective (f z)
+  obtain ⟨j, hj⟩ := exists_dyadic_armijo_lt
+    (hf.differentiable (by norm_num) z) hd hz₀ hσ'
+  have hR : Continuous r := hf.continuous.norm.pow _
+  have htrial : ContinuousAt (trial j) z := by
+    exact continuousAt_id.sub ((continuousAt_newtonCorrection hf hzD).const_smul (t j))
+  have hpert : ∀ᶠ y in nhds z, r (trial j y) < (1 - σ * t j) * r y :=
+    ((hR.continuousAt.comp htrial).tendsto.eventually_lt
+      (continuousAt_const.mul hR.continuousAt).tendsto hj)
+  have hrz : 0 < r z := sq_pos_of_pos (norm_pos_iff.mpr hz₀)
+  have hrpos := hR.continuousAt.tendsto.eventually_const_lt (half_lt_self hrz)
+  have hfreq := hz.frequently (hpert.and hrpos)
+  have hlim := tendsto_atTop_ciInf hm
+    (show BddBelow (range fun k ↦ r (x k)) from ⟨0, by rintro - ⟨k, rfl⟩; exact hr _⟩)
+  have hdrop := hlim.sub (hlim.comp (tendsto_add_atTop_nat 1))
+  rw [sub_self] at hdrop
+  have hsmall := hdrop.eventually_lt_const (show 0 < σ * t j * (r z / 2) by positivity)
+  obtain ⟨k, ⟨ha, hp⟩, hs⟩ := (hfreq.and_eventually hsmall).exists
+  obtain ⟨i, he, hdec, hfirst⟩ := hstep k
+  have hij : i ≤ j := by
+    by_contra! h
+    exact (not_lt_of_ge (hfirst j h).le) ha
+  have hti : t j ≤ t i :=
+    (pow_le_pow_of_le_one (by norm_num) (by norm_num) hij)
+  have hb : r (x (k + 1)) ≤ (1 - σ * t i) * r (x k) := by
+    rw [he]
+    exact hdec
+  have hmul := mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hti hσ.le) (hr (x k))
+  have hmul' := mul_le_mul_of_nonneg_left hp.le (mul_nonneg hσ.le (ht j).le)
+  change r (x k) - r (x (k + 1)) < σ * t j * (r z / 2) at hs
+  nlinarith only [hmul, hmul', hb, hs]
 
 /-- The norm of one inexact Newton iterate is controlled by its linear solve error and
 the error of the tangent model. -/

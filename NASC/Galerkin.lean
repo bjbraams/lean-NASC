@@ -4,7 +4,13 @@ public import NASC.Support.BestApproximation
 public import Mathlib.Analysis.Normed.Module.DoubleDual
 public import Mathlib.Analysis.InnerProductSpace.Projection.Basic
 
+import Mathlib.Analysis.Calculus.Deriv.Pow
+import Mathlib.Analysis.Calculus.Deriv.Mul
+import Mathlib.Analysis.Calculus.LocalExtr.Basic
+import Mathlib.Topology.Order.IsLUB
 import NASC.Support.LinearAlgebra
+import TauCeti.Analysis.Normed.Module.Dual.Reflexive.Basic
+import Mathlib.Analysis.InnerProductSpace.Positive
 
 /-!
 # Variational and mixed Galerkin methods
@@ -20,6 +26,10 @@ quotient norm and Hahn–Banach norming functional. A bilinear form on
 * `NASC.IsMixedSolution`: the two equations of a saddle point problem.
 * `NASC.sipgForm`: the symmetric interior penalty quadratic form, written in terms of the
   broken gradient energy, the face fluxes and the jumps.
+
+The mixed solvers use TauCeti's closed-range theorem and controlled lifting from a dual
+inf-sup bound. A coercive quadratic energy has a minimizer by completeness, and its first
+variation is taken using Mathlib's derivative theorem for local minima.
 
 ## Main results
 
@@ -42,8 +52,67 @@ noncomputable section
 
 namespace NASC
 
-open Set
+open Set Filter
+open scoped Topology
 open scoped InnerProductSpace
+
+open scoped NNReal in
+/-- The Galerkin projection of a coercive operator is bounded, fixes its trial space,
+and has zero value precisely when the projected residual vanishes. -/
+theorem exists_coercive_galerkinProjection {𝕜 H : Type*}
+    [RCLike 𝕜] [NormedAddCommGroup H] [InnerProductSpace 𝕜 H] [CompleteSpace H]
+    (A : H →L[𝕜] H) (V : Submodule 𝕜 H) [V.HasOrthogonalProjection] [CompleteSpace V]
+    {α : ℝ} (hα : 0 < α) (hA : ∀ v, α * ‖v‖ ^ 2 ≤ ‖inner 𝕜 v (A v)‖) :
+    ∃ P : H →L[𝕜] H, (∀ x, P x ∈ V) ∧ (∀ x ∈ V, P x = x) ∧
+      (∀ x, P x = 0 ↔ V.orthogonalProjectionOnto (A x) = 0) ∧ ‖P‖ ≤ ‖A‖ / α := by
+  let Q := V.orthogonalProjectionOnto
+  let G := Q.comp (A.comp V.subtypeL)
+  have hcoer (v : V) : α * ‖v‖ ^ 2 ≤ ‖inner 𝕜 (G v) v‖ := by
+    rw [norm_inner_symm (𝕜 := 𝕜) (G v), ContinuousLinearMap.comp_apply,
+      ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply,
+      V.inner_orthogonalProjectionOnto_eq_of_mem_left v]
+    exact hA v.val
+  let c : ℝ≥0 := ⟨α, hα.le⟩
+  -- The coercive isomorphism theorem applies to the orthogonal compression of A.
+  have hu := ContinuousLinearMap.isUnit_of_forall_le_norm_inner_map G
+    (show 0 < c from hα) (fun v ↦ by
+      rw [mul_comm]
+      exact hcoer v)
+  obtain ⟨u, hu⟩ := hu
+  let U := ContinuousLinearEquiv.unitsEquiv 𝕜 V u
+  have hU : (U : V →L[𝕜] V) = G := hu
+  let P := V.subtypeL.comp ((U.symm : V →L[𝕜] V).comp (Q.comp A))
+  have hP (x : H) : P x = (U.symm (Q (A x))).val := rfl
+  refine ⟨P, fun x ↦ (U.symm (Q (A x))).property, ?_, ?_, ?_⟩
+  · intro x hx
+    have he : Q (A x) = U ⟨x, hx⟩ :=
+      congrArg (fun f : V →L[𝕜] V ↦ f ⟨x, hx⟩) hU.symm
+    rw [hP, he, U.symm_apply_apply]
+  · intro x
+    have hzero : ((0 : V) : H) = 0 := rfl
+    rw [hP, ← hzero, Subtype.coe_inj]
+    constructor
+    · intro hx
+      exact U.symm.injective (hx.trans (U.symm.map_zero).symm)
+    · intro hx
+      simp only [Q, hx, map_zero]
+  · refine P.opNorm_le_bound (div_nonneg (norm_nonneg _) hα.le) fun x ↦ ?_
+    let y := U.symm (Q (A x))
+    have hnorm : ‖G y‖ ≤ ‖A‖ * ‖x‖ := by
+      have he : G y = Q (A x) := hU ▸ U.apply_symm_apply (Q (A x))
+      rw [he]
+      exact (V.norm_orthogonalProjectionOnto_apply_le _).trans (A.le_opNorm x)
+    have he : ‖P x‖ = ‖y‖ := by rw [hP, Submodule.norm_coe]
+    rw [he]
+    by_cases hy : y = 0
+    · rw [hy, norm_zero]
+      positivity
+    have hq := (hcoer y).trans (norm_inner_le_norm _ _)
+    have hbound : α * ‖y‖ ≤ ‖G y‖ :=
+      le_of_mul_le_mul_right (by simpa only [pow_two, mul_assoc] using hq)
+        (norm_pos_iff.mpr hy)
+    rw [div_mul_eq_mul_div]
+    exact (le_div_iff₀' hα).mpr (hbound.trans hnorm)
 
 section Banach
 
@@ -322,6 +391,163 @@ theorem isMixedSolution_iff {A : V →L[ℝ] StrongDual ℝ V} {B : V →L[ℝ] 
     IsMixedSolution A B f g u p ↔ (∀ v, A u v + B v p = f v) ∧ ∀ q, B u q = g q :=
   Iff.rfl
 
+open scoped NNReal in
+/-- An inf-sup bound for the transposed form gives a controlled lift of each right-hand side. -/
+theorem exists_constraint_preimage_of_infSup [CompleteSpace V]
+    (B : V →L[ℝ] StrongDual ℝ W)
+    (hW : Function.Surjective (NormedSpace.inclusionInDoubleDual ℝ W)) {β : ℝ} (hβ : 0 < β)
+    (hB : ∀ q : W, β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ W q).comp B‖)
+    (g : StrongDual ℝ W) :
+    ∃ v, B v = g ∧ ‖v‖ ≤ (2 / β) * ‖g‖ := by
+  let k : ℝ≥0 := ⟨β⁻¹, inv_nonneg.mpr hβ.le⟩
+  have hk (l : StrongDual ℝ (StrongDual ℝ W)) : ‖l‖ ≤ k * ‖l.comp B‖ := by
+    obtain ⟨q, rfl⟩ := hW l
+    have hq := (NormedSpace.inclusionInDoubleDualLi ℝ (E := W)).norm_map q
+    have hq' : ‖NormedSpace.inclusionInDoubleDual ℝ W q‖ = ‖q‖ := hq
+    rw [hq']
+    exact (le_inv_mul_iff₀ hβ).mpr (hB q)
+  have hcoef : (k : ℝ) = β⁻¹ := rfl
+  have hk' : (k : ℝ) < 2 / β := by
+    rw [hcoef, inv_eq_one_div]
+    exact div_lt_div_of_pos_right (by norm_num) hβ
+  -- TauCeti gives the ball-image closure from the dual lower bound and a lift of controlled norm.
+  exact B.exists_preimage_norm_le_of_mem_closure
+    (B.mem_closure_image_closedBall_of_norm_le_norm_comp hk) hk' g
+
+/-- A symmetric, coercive quadratic energy minus a continuous linear functional
+attains its minimum on a real Banach space. -/
+theorem exists_isMin_quadraticEnergy [CompleteSpace V] (A : V →L[ℝ] StrongDual ℝ V)
+    (hS : ∀ x y, A x y = A y x) {α : ℝ} (hα : 0 < α)
+    (hA : ∀ x, α * ‖x‖ ^ 2 ≤ A x x) (f : StrongDual ℝ V) :
+    ∃ x, ∀ y, A x x / 2 - f x ≤ A y y / 2 - f y := by
+  let φ (x : V) := A x x / 2 - f x
+  have hφ : Continuous φ := ((A.continuous.clm_apply continuous_id).div_const _).sub f.continuous
+  have hbod : BddBelow (range φ) := by
+    refine ⟨-(‖f‖ ^ 2 / (2 * α)), ?_⟩
+    rintro _ ⟨x, rfl⟩
+    have hf : f x ≤ ‖f‖ * ‖x‖ := (le_abs_self _).trans (f.le_opNorm x)
+    rw [← neg_div, div_le_iff₀ (mul_pos (by norm_num) hα)]
+    dsimp only [φ]
+    nlinarith only [mul_le_mul_of_nonneg_left (hA x) hα.le,
+      mul_le_mul_of_nonneg_left hf hα.le, sq_nonneg (α * ‖x‖ - ‖f‖)]
+  let m := sInf (range φ)
+  have hle (x : V) : m ≤ φ x := csInf_le hbod (mem_range_self x)
+  have hgap (x y : V) : α / 4 * ‖x - y‖ ^ 2 ≤ φ x + φ y - 2 * m := by
+    have hmid : φ x + φ y - 2 * φ ((1 / 2 : ℝ) • (x + y)) = A (x - y) (x - y) / 4 := by
+      simp only [φ, map_smul, map_add, map_sub, add_apply, sub_apply, smul_apply,
+        smul_eq_mul, hS y x]
+      ring
+    linarith only [hmid, hle ((1 / 2 : ℝ) • (x + y)), hA (x - y)]
+  obtain ⟨s, _, hs, hsR⟩ := exists_seq_tendsto_sInf (range_nonempty φ) hbod
+  choose x hx using hsR
+  have hxlim : Tendsto (φ ∘ x) atTop (𝓝 m) := hs.congr fun i ↦ (hx i).symm
+  have hcau : CauchySeq x := by
+    refine Metric.cauchySeq_iff.mpr fun ε hε ↦ ?_
+    have hε' : 0 < α * ε ^ 2 / 8 := by positivity
+    obtain ⟨N, hN⟩ := eventually_atTop.mp (hxlim.eventually_lt_const (lt_add_of_pos_right m hε'))
+    refine ⟨N, fun i hi j hj ↦ ?_⟩
+    rw [dist_eq_norm]
+    by_contra! hij
+    have hpow := mul_le_mul_of_nonneg_left (pow_le_pow_left₀ hε.le hij 2)
+      (by positivity : 0 ≤ α / 4)
+    have hi' : φ (x i) < m + α * ε ^ 2 / 8 := hN i hi
+    have hj' : φ (x j) < m + α * ε ^ 2 / 8 := hN j hj
+    linarith only [hgap (x i) (x j), hpow, hi', hj']
+  obtain ⟨y, hy⟩ := cauchySeq_tendsto_of_complete hcau
+  have he := tendsto_nhds_unique ((hφ.tendsto y).comp hy) hxlim
+  exact ⟨y, fun x ↦ he.trans_le (hle x)⟩
+
+/-- The first variation of a symmetric coercive quadratic energy gives the
+equation with the prescribed continuous linear functional. -/
+theorem surjective_of_symmetric_coercive [CompleteSpace V]
+    (A : V →L[ℝ] StrongDual ℝ V) (hS : ∀ x y, A x y = A y x)
+    {α : ℝ} (hα : 0 < α) (hA : ∀ x, α * ‖x‖ ^ 2 ≤ A x x) : Function.Surjective A := by
+  intro f
+  obtain ⟨x, hx⟩ := exists_isMin_quadraticEnergy A hS hα hA f
+  refine ⟨x, ContinuousLinearMap.ext fun y ↦ ?_⟩
+  let p (t : ℝ) := A (x + t • y) (x + t • y) / 2 - f (x + t • y)
+  let r := A x y - f y
+  have hp (t : ℝ) : p t = p 0 + t * r + t ^ 2 * (A y y / 2) := by
+    simp only [p, r, map_add, add_apply, map_smul,
+      smul_apply, smul_eq_mul, hS y x]
+    ring
+  have hmin : IsLocalMin p 0 := Filter.Eventually.of_forall fun t ↦ by
+    simpa only [p, zero_smul, add_zero] using hx (x + t • y)
+  have hd : HasDerivAt p r 0 := by
+    rw [funext hp]
+    convert (((hasDerivAt_const (0 : ℝ) (p 0)).add
+      ((hasDerivAt_id (0 : ℝ)).mul_const r)).add
+      (((hasDerivAt_id (0 : ℝ)).pow 2).mul_const (A y y / 2))) using 1
+    all_goals first | rfl | norm_num [id]
+  -- The derivative of the one-variable variation vanishes at its minimum.
+  exact sub_eq_zero.mp (hmin.hasDerivAt_eq_zero hd)
+
+/-- A Banach space with a continuous coercive bilinear form is reflexive. The symmetric part
+is onto the dual, and symmetry then represents each bidual functional by evaluation. -/
+theorem surjective_inclusionInDoubleDual_of_coerciveBilinear [CompleteSpace V]
+    (A : V →L[ℝ] StrongDual ℝ V) {α : ℝ} (hα : 0 < α)
+    (hA : ∀ x, α * ‖x‖ ^ 2 ≤ A x x) :
+    Function.Surjective (NormedSpace.inclusionInDoubleDual ℝ V) := by
+  let C := (1 / 2 : ℝ) • (A + A.flip)
+  have hC (x y : V) : C x y = (A x y + A y x) / 2 := by
+    simp only [C, smul_apply, add_apply, ContinuousLinearMap.flip_apply, smul_eq_mul]
+    ring
+  have hsur : Function.Surjective C :=
+    surjective_of_symmetric_coercive C (fun x y ↦ by rw [hC, hC, add_comm])
+      hα fun x ↦ by simpa only [hC, add_self_div_two] using hA x
+  intro f
+  obtain ⟨x, hx⟩ := hsur (f.comp C)
+  refine ⟨x, ContinuousLinearMap.ext fun l ↦ ?_⟩
+  obtain ⟨y, rfl⟩ := hsur l
+  rw [NormedSpace.dual_def, hC y x, add_comm, ← hC, hx, ContinuousLinearMap.comp_apply]
+
+/-- Coercivity gives the norm lower bound for the operator associated to a bilinear form. -/
+theorem mul_norm_le_of_coercive_form (A : V →L[ℝ] StrongDual ℝ V) {α : ℝ}
+    (hA : ∀ x, α * ‖x‖ ^ 2 ≤ A x x) (v : V) : α * ‖v‖ ≤ ‖A v‖ := by
+  by_cases hv : v = 0
+  · rw [hv, norm_zero, mul_zero]
+    exact norm_nonneg _
+  have he : α * ‖v‖ * ‖v‖ ≤ ‖A v‖ * ‖v‖ := by
+    rw [mul_assoc, ← pow_two]
+    exact (hA v).trans ((le_abs_self _).trans ((A v).le_opNorm v))
+  exact le_of_mul_le_mul_right he (norm_pos_iff.mpr hv)
+
+/-- A nonzero vector has positive energy under a coercive bilinear form. -/
+theorem eq_zero_of_coercive_form_vanish (A : V →L[ℝ] StrongDual ℝ V) {α : ℝ}
+    (hα : 0 < α) (hA : ∀ x, α * ‖x‖ ^ 2 ≤ A x x) (v : V) (hv : A v v = 0) : v = 0 := by
+  by_contra hn
+  exact (mul_pos hα (pow_pos (norm_pos_iff.mpr hn) 2)).not_ge (hv ▸ hA v)
+
+/-- Two solutions of the same mixed system coincide under kernel coercivity and inf-sup. -/
+theorem eq_of_isMixedSolution (A : V →L[ℝ] StrongDual ℝ V) (B : V →L[ℝ] StrongDual ℝ W)
+    {α β : ℝ} (hα : 0 < α) (hβ : 0 < β)
+    (hA : ∀ v, B v = 0 → α * ‖v‖ ^ 2 ≤ A v v)
+    (hB : ∀ q : W, β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ W q).comp B‖)
+    {f : StrongDual ℝ V} {g : StrongDual ℝ W} {x y : V × W}
+    (hx : IsMixedSolution A B f g x.1 x.2) (hy : IsMixedSolution A B f g y.1 y.2) : x = y := by
+  let v := x.1 - y.1
+  let q := x.2 - y.2
+  have hv : B v = 0 := by
+    ext w
+    simp only [v, map_sub, sub_apply, hx.2 w, hy.2 w, sub_self, zero_apply]
+  have he (w : V) : A v w + B w q = 0 := by
+    simp only [v, q, map_sub, sub_apply]
+    linarith only [hx.1 w, hy.1 w]
+  have hA₀ : A v v = 0 := by simpa only [hv, zero_apply, add_zero] using he v
+  have hv₀ : v = 0 := by
+    by_contra hn
+    exact (mul_pos hα (pow_pos (norm_pos_iff.mpr hn) 2)).not_ge (hA₀ ▸ hA v hv)
+  have hB₀ : (NormedSpace.inclusionInDoubleDual ℝ W q).comp B = 0 := by
+    ext w
+    simpa only [ContinuousLinearMap.comp_apply, NormedSpace.dual_def, hv₀, map_zero, zero_apply,
+      zero_add] using he w
+  have hq₀ : q = 0 := by
+    have hh := hB q
+    rw [hB₀, norm_zero] at hh
+    by_contra hn
+    exact (mul_pos hβ (norm_pos_iff.mpr hn)).not_ge hh
+  exact Prod.ext (sub_eq_zero.mp hv₀) (sub_eq_zero.mp hq₀)
+
 /-- **Gap 18.18.** Coercivity on the kernel and the constraint inf-sup condition
 give unique saddle point solvability for a real Banach space `V` and a reflexive space `W`.
 Reflexivity of `V` is not assumed: the two conditions imply it. -/
@@ -333,7 +559,182 @@ theorem existsUnique_mixedSolution_of_infSup [CompleteSpace V]
     (hB : ∀ q : W, β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ W q).comp B‖)
     (f : StrongDual ℝ V) (g : StrongDual ℝ W) :
     ∃! up : V × W, IsMixedSolution A B f g up.1 up.2 := by
-  sorry
+  let K := B.ker
+  let _ : CompleteSpace K := B.isClosed_ker.completeSpace_coe
+  let A₀ := ((A.comp K.subtypeL).flip.comp K.subtypeL).flip
+  have hA₀ (v : K) : α * ‖v‖ ^ 2 ≤ A₀ v v :=
+    hA v.val (LinearMap.mem_ker.mp v.property)
+  have hK := surjective_inclusionInDoubleDual_of_coerciveBilinear A₀ hα hA₀
+  have hA₀sur : Function.Surjective A₀ :=
+    ((bijective_iff_infSup_of_reflexive A₀ hK).mpr
+      ⟨⟨α, hα, fun v ↦ mul_norm_le_of_coercive_form A₀ hA₀ v⟩,
+        fun v hv ↦ eq_zero_of_coercive_form_vanish A₀ hα hA₀ v (hv v)⟩).surjective
+  have hBsur : Function.Surjective B := fun g' ↦
+    let ⟨v, hv, _⟩ := exists_constraint_preimage_of_infSup B hW hβ hB g'
+    ⟨v, hv⟩
+  obtain ⟨u₀, hu₀⟩ := hBsur g
+  obtain ⟨z, hz⟩ := hA₀sur ((f - A u₀).comp K.subtypeL)
+  let u := u₀ + z.val
+  have hu : B u = g := by
+    have hzB : B z.val = 0 := z.prop
+    rw [map_add, hu₀, hzB, add_zero]
+  let l := f - A u
+  have hl (v : V) (hv : v ∈ B.ker) : l v = 0 := by
+    have he := congrArg (fun k : StrongDual ℝ K ↦ k ⟨v, hv⟩) hz
+    have he' : A z.val v = f v - A u₀ v := he
+    simp only [l, u, map_add, sub_apply, add_apply, he']
+    abel
+  have hclosed : IsClosed (B.range : Set (StrongDual ℝ W)) := by
+    rw [LinearMap.range_eq_top.mpr hBsur, Submodule.top_coe]
+    exact isClosed_univ
+  -- The closed-range theorem identifies the annihilator of the constraint kernel.
+  have hmem : l ∈ (ContinuousLinearMap.precomp ℝ B :
+      StrongDual ℝ (StrongDual ℝ W) →L[ℝ] StrongDual ℝ V).range := by
+    rw [B.range_precomp_eq_orthogonalBilin_ker hclosed]
+    exact hl
+  obtain ⟨ψ, hψ⟩ := hmem
+  obtain ⟨p, hp⟩ := hW ψ
+  have hup : IsMixedSolution A B f g u p := by
+    refine ⟨fun v ↦ ?_, fun q ↦ congrArg (fun d : StrongDual ℝ W ↦ d q) hu⟩
+    have he := congrArg (fun d : StrongDual ℝ V ↦ d v) hψ
+    have he' : ψ (B v) = f v - A u v := he
+    rw [← hp, NormedSpace.dual_def] at he'
+    linarith only [he']
+  refine ⟨⟨u, p⟩, hup, fun up hup' ↦ ?_⟩
+  exact eq_of_isMixedSolution A B hα hβ hA hB hup' hup
+
+/-- A bilinear form, evaluated on two vectors, is bounded by its operator norm. -/
+theorem abs_bilinear_apply_le (A : V →L[ℝ] StrongDual ℝ W) (x : V) (y : W) :
+    |A x y| ≤ ‖A‖ * ‖x‖ * ‖y‖ :=
+  ((A x).le_opNorm y).trans (mul_le_mul_of_nonneg_right (A.le_opNorm x) (norm_nonneg _))
+
+/-- Lift the constraint residual of a trial-space approximant and leave a kernel error. -/
+private theorem exists_discrete_constraint_correction
+    (B : V →L[ℝ] StrongDual ℝ W) (X : Submodule ℝ V) (Y : Submodule ℝ W)
+    [FiniteDimensional ℝ X] [FiniteDimensional ℝ Y] {β : ℝ} (hβ : 0 < β)
+    (hinfsup : ∀ q : Y, β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ W q.val).comp
+      (B.comp X.subtypeL)‖) (u : V) (v uh : X)
+    (hcon : ∀ q : Y, B (u - uh.val) q.val = 0) :
+    ∃ z : X, ‖z‖ ≤ (2 / β) * (‖B‖ * ‖u - v.val‖) ∧
+      ∀ q : Y, B (v - uh - z).val q.val = 0 := by
+  let B₀ := ((B.comp X.subtypeL).flip.comp Y.subtypeL).flip
+  have hB₀ (v : X) (q : Y) : B₀ v q = B v.val q.val := rfl
+  have hYref : Function.Surjective (NormedSpace.inclusionInDoubleDual ℝ Y) :=
+    TauCeti.surjective_inclusionInDoubleDual_of_finiteDimensional
+  have hinf₀ (q : Y) : β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ Y q).comp B₀‖ :=
+    hinfsup q
+  let g := -((B (u - v.val)).comp Y.subtypeL)
+  have hg : ‖g‖ ≤ ‖B‖ * ‖u - v.val‖ := by
+    have he : ‖g‖ = ‖(B (u - v.val)).comp Y.subtypeL‖ :=
+      norm_neg ((B (u - v.val)).comp Y.subtypeL)
+    rw [he]
+    exact norm_bilinear_restrict_le B (u - v.val) Y
+  obtain ⟨z, hz, hzbound⟩ := exists_constraint_preimage_of_infSup B₀ hYref hβ hinf₀ g
+  refine ⟨z, hzbound.trans (mul_le_mul_of_nonneg_left hg (by positivity)), fun t ↦ ?_⟩
+  have ht : B z.val t.val = -B (u - v.val) t.val := by
+    have he := congrArg (fun f : StrongDual ℝ Y ↦ f t) hz
+    simpa only [hB₀, g, neg_apply, ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply]
+      using he
+  have hu : B (u - uh.val) t.val = 0 := hcon t
+  simp only [Submodule.coe_sub, map_sub, sub_apply] at hu ⊢
+  rw [ht, map_sub, sub_apply]
+  linarith only [hu]
+
+/-- Estimate the kernel part of a discrete primal error using coercivity and orthogonality. -/
+private theorem mul_norm_mixed_kernel_error_le
+    (A : V →L[ℝ] StrongDual ℝ V) (B : V →L[ℝ] StrongDual ℝ W) (X : Submodule ℝ V)
+    {α : ℝ} (e : V) (η : W) (r z : X)
+    (hker : α * ‖r‖ ^ 2 ≤ A r.val r.val)
+    (he : A r.val r.val = -A e r.val - A z.val r.val - B r.val η) :
+    α * ‖r‖ ≤ (‖A‖ + ‖B‖) * ((‖e‖ + ‖η‖) + ‖z‖) := by
+  let M := ‖A‖ + ‖B‖
+  let δ := ‖e‖ + ‖η‖
+  have hM : 0 ≤ M := add_nonneg A.opNorm_nonneg B.opNorm_nonneg
+  have hA_M : ‖A‖ ≤ M := le_add_of_nonneg_right B.opNorm_nonneg
+  have hB_M : ‖B‖ ≤ M := le_add_of_nonneg_left A.opNorm_nonneg
+  by_cases hr₀ : r = 0
+  · rw [hr₀, norm_zero, mul_zero]
+    exact mul_nonneg hM (add_nonneg (add_nonneg (norm_nonneg e) (norm_nonneg η)) (norm_nonneg z))
+  have hAr := abs_bilinear_apply_le A e r.val
+  have hAz := abs_bilinear_apply_le A z.val r.val
+  have hBr := abs_bilinear_apply_le B r.val η
+  rw [Submodule.norm_coe] at hAr hAz hBr
+  rw [Submodule.norm_coe] at hAz
+  have h₁ := (abs_le.mp hAr).1
+  have h₂ := (abs_le.mp hAz).1
+  have h₃ := (abs_le.mp hBr).1
+  have hn : (‖A‖ * ‖e‖ * ‖r‖ + ‖A‖ * ‖z‖ * ‖r‖ +
+      ‖B‖ * ‖r‖ * ‖η‖) ≤ (M * (δ + ‖z‖)) * ‖r‖ := by
+    calc
+      _ ≤ M * ‖e‖ * ‖r‖ + M * ‖z‖ * ‖r‖ + M * ‖r‖ * ‖η‖ := by gcongr
+      _ = _ := by dsimp only [δ]; ring
+  apply le_of_mul_le_mul_right _ (norm_pos_iff.mpr hr₀)
+  nlinarith only [h₁, h₂, h₃, hker, he, hn]
+
+/-- Test the multiplier error through the inf-sup bound and the first mixed equation. -/
+private theorem mul_norm_mixed_multiplier_error_le
+    (A : V →L[ℝ] StrongDual ℝ V) (B : V →L[ℝ] StrongDual ℝ W)
+    (X : Submodule ℝ V) (Y : Submodule ℝ W) {β : ℝ}
+    (hinfsup : ∀ q : Y, β * ‖q‖ ≤ ‖(NormedSpace.inclusionInDoubleDual ℝ W q.val).comp
+      (B.comp X.subtypeL)‖) (e : V) (η : W) (s : Y)
+    (horth : ∀ t : X, A e t.val + B t.val (η + s.val) = 0) :
+    β * ‖s‖ ≤ (‖A‖ + ‖B‖) * (‖e‖ + ‖η‖) := by
+  let M := ‖A‖ + ‖B‖
+  have hM : 0 ≤ M := add_nonneg A.opNorm_nonneg B.opNorm_nonneg
+  have hA_M : ‖A‖ ≤ M := le_add_of_nonneg_right B.opNorm_nonneg
+  have hB_M : ‖B‖ ≤ M := le_add_of_nonneg_left A.opNorm_nonneg
+  let g' := (NormedSpace.inclusionInDoubleDual ℝ W s.val).comp (B.comp X.subtypeL)
+  refine (hinfsup s).trans (g'.opNorm_le_bound (mul_nonneg hM (by positivity)) fun t ↦ ?_)
+  have he := horth t
+  rw [map_add] at he
+  have hg' : g' t = -A e t.val - B t.val η := by
+    dsimp only [g', ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply, NormedSpace.dual_def]
+    have he' : B t.val s.val = -A e t.val - B t.val η := by
+      linarith only [he]
+    exact he'
+  have hnorm : ‖g' t‖ ≤ (‖A‖ * ‖e‖ + ‖B‖ * ‖η‖) * ‖t‖ := by
+    rw [hg']
+    have hA' := abs_bilinear_apply_le A e t.val
+    have hB' := abs_bilinear_apply_le B t.val η
+    simp only [Submodule.norm_coe] at hA' hB'
+    refine (norm_sub_le _ _).trans ?_
+    rw [norm_neg, Real.norm_eq_abs, Real.norm_eq_abs, add_mul, mul_right_comm ‖B‖]
+    exact add_le_add hA' hB'
+  exact hnorm.trans (by rw [mul_add]; gcongr)
+
+omit [NormedSpace ℝ V] [NormedSpace ℝ W] in
+/-- Combine the discrete velocity and multiplier estimates for one comparison pair. -/
+private theorem norm_add_le_mixed_error_of_multiplier_bound
+    {e : V} {η t : W} {β M cU δ : ℝ} (hβ : 0 < β) (hM : 0 ≤ M)
+    (hu : ‖e‖ ≤ cU * δ) (hδ₂ : ‖η‖ ≤ δ)
+    (hms : β * ‖t‖ ≤ M * (‖e‖ + ‖η‖)) :
+    ‖e‖ + ‖η + t‖ ≤ ((1 + cU) * (1 + M / β)) * δ := by
+  have hps : ‖t‖ ≤ (M / β) * ((cU + 1) * δ) := by
+    have he : ‖e‖ + ‖η‖ ≤ (cU + 1) * δ := by
+      rw [add_mul, one_mul]
+      exact add_le_add hu hδ₂
+    rw [div_mul_eq_mul_div]
+    exact (le_div_iff₀' hβ).mpr (hms.trans (mul_le_mul_of_nonneg_left he hM))
+  calc
+    _ ≤ cU * δ + (‖η‖ + ‖t‖) := add_le_add hu (norm_add_le _ _)
+    _ ≤ cU * δ + (δ + (M / β) * ((cU + 1) * δ)) := add_le_add le_rfl (add_le_add hδ₂ hps)
+    _ = _ := by ring
+
+omit [NormedSpace ℝ V] in
+/-- Bound the mixed velocity error by the approximation and constraint corrections. -/
+private theorem norm_mixed_velocity_le_of_bounds {e z r : V} {α M cZ δ : ℝ}
+    (hα : 0 < α) (hM : 0 ≤ M) (he : ‖e‖ ≤ δ) (hzδ : ‖z‖ ≤ cZ * δ)
+    (hmr : α * ‖r‖ ≤ M * (δ + ‖z‖)) :
+    ‖e + z + r‖ ≤ ((1 + cZ) * (1 + M / α)) * δ := by
+  have hru : ‖r‖ ≤ (M / α) * ((1 + cZ) * δ) := by
+    have hz' : δ + ‖z‖ ≤ (1 + cZ) * δ := by rw [add_mul, one_mul]; exact add_le_add le_rfl hzδ
+    rw [div_mul_eq_mul_div]
+    exact (le_div_iff₀' hα).mpr (hmr.trans (mul_le_mul_of_nonneg_left hz' hM))
+  calc
+    _ ≤ ‖e‖ + ‖z‖ + ‖r‖ := (norm_add_le _ _).trans
+      (add_le_add (norm_add_le _ _) le_rfl)
+    _ ≤ δ + cZ * δ + (M / α) * ((1 + cZ) * δ) := add_le_add (add_le_add he hzδ) hru
+    _ = _ := by ring
 
 /-- **Gap 18.19.** Uniform discrete saddle stability yields quasi-optimality with
 constants independent of the discrete subspaces. -/
@@ -350,7 +751,51 @@ theorem exists_mixed_quasi_optimal_constant
         (∀ q : Y, B (u - uh.val) q.val = 0) →
         ‖u - uh.val‖ + ‖p - ph.val‖ ≤ C *
           (bestApproximationError (X : Set V) u + bestApproximationError (Y : Set W) p) := by
-  sorry
+  let M := ‖A‖ + ‖B‖
+  let cZ := (2 / β) * M
+  let cU := (1 + cZ) * (1 + M / α)
+  let c := (1 + cU) * (1 + M / β)
+  have hM : 0 ≤ M := by dsimp only [M]; positivity
+  have hB_M : ‖B‖ ≤ M := le_add_of_nonneg_left A.opNorm_nonneg
+  have hc : 0 < c := by dsimp only [c]; positivity
+  refine ⟨c, hc.le, fun X Y hX hY hker hinfsup u p uh ph horth hcon ↦ ?_⟩
+  let _ : FiniteDimensional ℝ X := hX
+  let _ : FiniteDimensional ℝ Y := hY
+  apply le_mul_add_bestApproximationError_of_forall _ _ ⟨0, X.zero_mem⟩ ⟨0, Y.zero_mem⟩ u p hc
+  intro v hv q hq
+  let δ := ‖u - v‖ + ‖p - q‖
+  let v₀ : X := ⟨v, hv⟩
+  obtain ⟨z, hz, hr⟩ := exists_discrete_constraint_correction B X Y hβ hinfsup u v₀ uh hcon
+  have hzδ : ‖z‖ ≤ cZ * δ := by
+    dsimp only [cZ]
+    rw [mul_assoc]
+    exact hz.trans (mul_le_mul_of_nonneg_left
+      (mul_le_mul hB_M (le_add_of_nonneg_right (norm_nonneg _)) (norm_nonneg _) hM)
+      (by positivity))
+  let r := v₀ - uh - z
+  let s : Y := ⟨q, hq⟩ - ph
+  have hue : u - uh.val = (u - v) + z.val + r.val := by
+    simp only [r, Submodule.coe_sub, v₀]
+    abel
+  have hpe : p - ph.val = (p - q) + s.val := by simp only [s, Submodule.coe_sub]; abel
+  have ha : A r.val r.val =
+      -(A (u - v) r.val) - A z.val r.val - B r.val (p - q) := by
+    have he := horth r
+    rw [hue, hpe] at he
+    have hzero : B r.val s.val = 0 := hr s
+    simp only [map_add, add_apply, hzero, add_zero] at he
+    linarith only [he]
+  have hmr : α * ‖r‖ ≤ M * (δ + ‖z‖) :=
+    mul_norm_mixed_kernel_error_le A B X (u - v) (p - q) r z (hker r hr) ha
+  have hu : ‖u - uh.val‖ ≤ cU * δ := by
+    rw [hue]
+    exact norm_mixed_velocity_le_of_bounds hα hM (le_add_of_nonneg_right (norm_nonneg _)) hzδ hmr
+  have hms : β * ‖s‖ ≤ M * (‖u - uh.val‖ + ‖p - q‖) :=
+    mul_norm_mixed_multiplier_error_le A B X Y hinfsup (u - uh.val) (p - q) s
+      (fun t ↦ hpe ▸ horth t)
+  rw [hpe]
+  exact norm_add_le_mixed_error_of_multiplier_bound hβ hM hu
+    (le_add_of_nonneg_left (norm_nonneg _)) hms
 
 end Banach
 

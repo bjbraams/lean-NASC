@@ -2,6 +2,7 @@ module
 
 public import Mathlib.Data.EReal.Inv
 
+import Mathlib.Data.Int.Log
 import Mathlib.Order.Int.LeastGreatest
 
 /-!
@@ -9,7 +10,8 @@ import Mathlib.Order.Int.LeastGreatest
 
 Finite radix formats with gradual underflow, their numbers, spacing and range, correct
 rounding in the four directions, the relative error of correct rounding, exact subnormal
-addition, and the error-free transformations. Gap numbers refer to section 1 of `GAPS.md`.
+addition, and the error-free transformations. The relative error proof uses Mathlib’s integer
+logarithm and the floor function to locate the bracketing numbers.
 
 ## Notation
 
@@ -394,6 +396,237 @@ theorem unitRoundoff_def (mode : RoundingMode) :
     F.unitRoundoff mode =
       (F.radix : ℝ) ^ (1 - (F.precision : ℤ)) / (if mode = .nearest then 2 else 1) := (rfl)
 
+/-- The least normalized significand represents the left endpoint of its binade. -/
+theorem value_minSignificand (e : ℤ) :
+    F.value ((F.radix : ℤ) ^ (F.precision - 1)) e = (F.radix : ℝ) ^ e := by
+  have hp := F.two_le_precision
+  have hβ := (zero_lt_one.trans F.one_lt_radix).ne'
+  rw [value_def, Int.cast_pow, Int.cast_natCast, ← zpow_natCast, ← zpow_add₀ hβ,
+    Nat.cast_sub (by omega)]
+  ring_nf
+
+/-- At the carry out of a binade, the next number is represented at the next exponent. -/
+theorem value_radixPow_precision (e : ℤ) :
+    F.value ((F.radix : ℤ) ^ F.precision) e = (F.radix : ℝ) ^ (e + 1) := by
+  have hβ := (zero_lt_one.trans F.one_lt_radix).ne'
+  rw [value_def, Int.cast_pow, Int.cast_natCast, ← zpow_natCast, ← zpow_add₀ hβ]
+  ring_nf
+
+/-- The next grid point is representable below the top of the format, including
+a carry into the next binade. -/
+theorem value_succ_mem_numbers {m e : ℤ} (hm₀ : 0 ≤ m) (hm : F.Valid m e)
+    (hv : F.value m e < F.maxFinite) : F.value (m + 1) e ∈ F.numbers := by
+  let mhi := (F.radix : ℤ) ^ F.precision
+  have hmhi : m < mhi := by simpa only [abs_of_nonneg hm₀] using hm.1
+  by_cases hh : m + 1 = mhi
+  · have hetop : e < F.emax := by
+      refine lt_of_le_of_ne hm.2.2 fun he ↦ hv.ne ?_
+      have hmeq : m = mhi - 1 := by omega
+      rw [he, hmeq, maxFinite_def]
+    rw [hh, F.value_radixPow_precision, ← F.value_minSignificand]
+    let mlo := (F.radix : ℤ) ^ (F.precision - 1)
+    refine ⟨mlo, e + 1, ⟨?_, by have := hm.2.1; omega, by omega⟩, rfl⟩
+    have hb : 1 < F.radix := Nat.one_lt_two.trans_le F.two_le_radix
+    have hmlo₀ : 0 < mlo := pow_pos (by exact_mod_cast (zero_lt_one.trans hb)) _
+    rw [abs_of_pos hmlo₀]
+    exact pow_lt_pow_right₀ (by exact_mod_cast hb) (by have := F.two_le_precision; omega)
+  · refine ⟨m + 1, e, ⟨?_, hm.2.1, hm.2.2⟩, rfl⟩
+    rw [abs_of_pos (by omega)]
+    omega
+
+/-- The binade of a positive input in the normal range has a format exponent. -/
+theorem exists_binade_of_minNormal_le_of_le_maxFinite {x : ℝ}
+    (hxlo : F.minNormal ≤ x) (hxhi : x ≤ F.maxFinite) :
+    ∃ e : ℤ, F.emin ≤ e ∧ e ≤ F.emax ∧
+      (F.radix : ℝ) ^ e ≤ x ∧ x < (F.radix : ℝ) ^ (e + 1) := by
+  let β : ℝ := F.radix
+  have hβ : 0 < β := zero_lt_one.trans F.one_lt_radix
+  have hb : 1 < F.radix := Nat.one_lt_two.trans_le F.two_le_radix
+  let e := Int.log F.radix x
+  have hx₀ : 0 < x := (zpow_pos hβ F.emin).trans_le hxlo
+  have helo : β ^ e ≤ x := Int.zpow_log_le_self hb hx₀
+  have hehi : x < β ^ (e + 1) := Int.lt_zpow_succ_log_self hb x
+  have hmax : F.maxFinite < β ^ (F.emax + 1) := by
+    rw [← F.value_radixPow_precision, maxFinite_def, value_def, value_def]
+    refine mul_lt_mul_of_pos_right ?_ (zpow_pos hβ _)
+    exact_mod_cast (sub_lt_self ((F.radix : ℤ) ^ F.precision) Int.zero_lt_one)
+  have he₁ : F.emin ≤ e := by
+    by_contra! hn
+    -- Mathlib’s integer logarithm locates the input in its binade.
+    exact (hehi.trans_le (zpow_le_zpow_right₀ F.one_lt_radix.le (by omega))).not_ge hxlo
+  have he₂ : e ≤ F.emax := by
+    by_contra! hn
+    exact ((zpow_le_zpow_right₀ F.one_lt_radix.le (by omega)).trans
+      (helo.trans hxhi)).not_gt hmax
+  exact ⟨e, he₁, he₂, helo, hehi⟩
+
+/-- A nonrepresentable positive normal input lies strictly between two consecutive
+grid points of a binade. Their spacing relative to the lower endpoint is at most
+the directed unit roundoff. -/
+theorem exists_bracket_of_mem_normalRange {x : ℝ}
+    (hxlo : F.minNormal ≤ x) (hxhi : x ≤ F.maxFinite) (hx : x ∉ F.numbers) :
+    ∃ l ∈ F.numbers, ∃ u ∈ F.numbers, 0 < l ∧ l < x ∧ x < u ∧
+      u - l ≤ (F.radix : ℝ) ^ (1 - (F.precision : ℤ)) * l := by
+  obtain ⟨e, he₁, he₂, helo, hehi⟩ := F.exists_binade_of_minNormal_le_of_le_maxFinite hxlo hxhi
+  let β : ℝ := F.radix
+  have hβ : 0 < β := zero_lt_one.trans F.one_lt_radix
+  have hb : 0 < F.radix := zero_lt_two.trans_le F.two_le_radix
+  let s := β ^ (e - (F.precision : ℤ) + 1)
+  have hs : 0 < s := zpow_pos hβ _
+  let m := ⌊x / s⌋
+  let mlo := (F.radix : ℤ) ^ (F.precision - 1)
+  let mhi := (F.radix : ℤ) ^ F.precision
+  have hmlo : mlo ≤ m := Int.le_floor.mpr <| (le_div_iff₀ hs).mpr (by
+    rw [← F.value_def, F.value_minSignificand]
+    exact helo)
+  have hmhi : m < mhi := by
+    have ht : x / s < (mhi : ℝ) := (div_lt_iff₀ hs).mpr (by
+      rw [← F.value_def, F.value_radixPow_precision]
+      exact hehi)
+    exact Int.floor_lt.mpr ht
+  have hm₀ : 0 < m := (pow_pos (by exact_mod_cast hb) _ : 0 < mlo).trans_le hmlo
+  have hleft : F.value m e ∈ F.numbers :=
+    ⟨m, e, ⟨by rwa [abs_of_pos hm₀], he₁, he₂⟩, rfl⟩
+  have hl : F.value m e < x := by
+    refine lt_of_le_of_ne ((le_div_iff₀ hs).mp (Int.floor_le (x / s))) ?_
+    exact fun h ↦ hx (h ▸ hleft)
+  have hright : F.value (m + 1) e ∈ F.numbers :=
+    F.value_succ_mem_numbers hm₀.le ⟨by rwa [abs_of_pos hm₀], he₁, he₂⟩
+      (hl.trans_le hxhi)
+  have hu : x < F.value (m + 1) e := by
+    rw [value_def, Int.cast_add, Int.cast_one]
+    exact (div_lt_iff₀ hs).mp (Int.lt_floor_add_one (x / s))
+  refine ⟨_, hleft, _, hright, mul_pos (by exact_mod_cast hm₀) hs, hl, hu, ?_⟩
+  have hz : β ^ (1 - (F.precision : ℤ)) * β ^ e = s := by
+    rw [← zpow_add₀ hβ.ne']
+    dsimp only [s]
+    congr 1
+    omega
+  have hshift : β ^ e ≤ F.value m e := by
+    rw [← F.value_minSignificand, value_def, value_def]
+    exact mul_le_mul_of_nonneg_right (by exact_mod_cast hmlo) hs.le
+  calc
+    F.value (m + 1) e - F.value m e = s := by
+      rw [value_def, value_def, Int.cast_add, Int.cast_one]
+      dsimp only [s, β]
+      ring
+    _ = β ^ (1 - (F.precision : ℤ)) * β ^ e := hz.symm
+    _ ≤ _ := mul_le_mul_of_nonneg_left hshift (zpow_nonneg hβ.le _)
+
+/-- Correct rounding stays between any two representable bracketing points. -/
+theorem IsRounding.exists_coe_of_ge_of_le {mode : RoundingMode} {rnd : ℝ → EReal}
+    (h : F.IsRounding mode rnd) {l u x : ℝ}
+    (hl : l ∈ F.numbers) (hu : u ∈ F.numbers) (hlx : l ≤ x) (hxu : x ≤ u) :
+    ∃ y : ℝ, rnd x = (y : EReal) ∧ l ≤ y ∧ y ≤ u := by
+  have h₁ : (l : EReal) ≤ rnd x := (h.apply_coe_of_mem hl) ▸ h.monotone hlx
+  have h₂ : rnd x ≤ (u : EReal) := (h.apply_coe_of_mem hu) ▸ h.monotone hxu
+  have he := EReal.coe_toReal (h₂.trans_lt (EReal.coe_lt_top u)).ne
+    ((EReal.bot_lt_coe l).trans_le h₁).ne'
+  refine ⟨(rnd x).toReal, he.symm, EReal.coe_le_coe_iff.mp ?_, EReal.coe_le_coe_iff.mp ?_⟩
+  · rwa [he]
+  · rwa [he]
+
+/-- For either sign of the input, the positive magnitude of a rounded value is
+bracketed. In nearest mode the absolute error is at most the distance to either endpoint. -/
+theorem IsRounding.exists_coe_with_abs_mem_Icc {mode : RoundingMode} {rnd : ℝ → EReal}
+    (h : F.IsRounding mode rnd) {l u x : ℝ} (hl₀ : 0 < l)
+    (hl : l ∈ F.numbers) (hu : u ∈ F.numbers) (hlx : l ≤ |x|) (hxu : |x| ≤ u) :
+    ∃ y : ℝ, rnd x = (y : EReal) ∧ l ≤ |y| ∧ |y| ≤ u ∧
+      |y - x| = abs (|y| - |x|) ∧
+      (mode = .nearest → |y - x| ≤ min (|x| - l) (u - |x|)) := by
+  have hnear (y t : ℝ) (hy : rnd x = (y : EReal)) (ht : t ∈ F.numbers)
+      (hm : mode = .nearest) : |y - x| ≤ |t - x| := by
+    subst mode
+    obtain ⟨a, _, ha, hmin⟩ := h x
+    have he : a = y := EReal.coe_injective (ha.symm.trans hy)
+    simpa only [he] using hmin t ht
+  rcases le_total 0 x with hx | hx
+  · rw [abs_of_nonneg hx] at hlx hxu
+    obtain ⟨y, hy, hyl, hyu⟩ := IsRounding.exists_coe_of_ge_of_le F h hl hu hlx hxu
+    rw [abs_of_nonneg hx]
+    refine ⟨y, hy, ?_, ?_, ?_, fun hm ↦ le_min ?_ ?_⟩
+    · rwa [abs_of_nonneg (hl₀.le.trans hyl)]
+    · rwa [abs_of_nonneg (hl₀.le.trans hyl)]
+    · rw [abs_of_nonneg (hl₀.le.trans hyl)]
+    · simpa only [abs_sub_comm l x, abs_of_nonneg (sub_nonneg.mpr hlx)]
+        using hnear y l hy hl hm
+    · simpa only [abs_of_nonneg (sub_nonneg.mpr hxu)] using hnear y u hy hu hm
+  · rw [abs_of_nonpos hx] at hlx hxu
+    have hu' := F.neg_mem_numbers_iff.mpr hu
+    have hl' := F.neg_mem_numbers_iff.mpr hl
+    obtain ⟨y, hy, hyu, hyl⟩ := IsRounding.exists_coe_of_ge_of_le F h hu' hl'
+      (neg_le.mp hxu) (le_neg.mp hlx)
+    have hy₀ : y ≤ 0 := hyl.trans (neg_nonpos.mpr hl₀.le)
+    refine ⟨y, hy, ?_, ?_, ?_, fun hm ↦ le_min ?_ ?_⟩
+    · rw [abs_of_nonpos hy₀]
+      exact le_neg.mp hyl
+    · rw [abs_of_nonpos hy₀]
+      exact neg_le.mp hyu
+    · rw [abs_of_nonpos hx, abs_of_nonpos hy₀, neg_sub_neg, abs_sub_comm]
+    · rw [abs_of_nonpos hx]
+      have e : -l - x = -x - l := by ring
+      simpa only [e, abs_of_nonneg (sub_nonneg.mpr hlx)] using hnear y (-l) hy hl' hm
+    · rw [abs_of_nonpos hx]
+      have e : -u - x = -(u - -x) := by ring
+      simpa only [e, abs_neg, abs_of_nonneg (sub_nonneg.mpr hxu)]
+        using hnear y (-u) hy hu' hm
+
+/-- A nearest point in a positive bracket has relative error at most
+`k / (1 + k)` when the bracket width is at most `2 * k * l`. -/
+theorem abs_sub_div_le_of_le_bracket_midpoint {l u x d k : ℝ} (hk : 0 ≤ k) (hx : 0 < x)
+    (hd : d ≤ min (x - l) (u - x)) (hwidth : u - l ≤ 2 * k * l) :
+    d / x ≤ k / (1 + k) := by
+  have hl := hd.trans (min_le_left _ _)
+  have hu := hd.trans (min_le_right _ _)
+  have hmul := mul_le_mul_of_nonneg_left hl hk
+  apply (div_le_div_iff₀ hx (by positivity)).mpr
+  nlinarith only [hl, hu, hmul, hwidth]
+
+/-- The relative errors with the input and rounded magnitude as denominators,
+and the sharp input-relative bound in nearest mode. -/
+theorem relative_rounding_bounds {mode : RoundingMode} {l u x y d : ℝ}
+    (hl₀ : 0 < l) (hlx : l < x) (hxu : x < u) (hyl : l ≤ y) (hyu : y ≤ u)
+    (hgap : u - l ≤ (F.radix : ℝ) ^ (1 - (F.precision : ℤ)) * l)
+    (he : d = |y - x|) (hnear : mode = .nearest → d ≤ min (x - l) (u - x)) :
+    d / x < F.unitRoundoff mode ∧ d / y ≤ F.unitRoundoff mode ∧
+      (mode = .nearest → d / x ≤ F.unitRoundoff mode / (1 + F.unitRoundoff mode)) := by
+  let b := (F.radix : ℝ) ^ (1 - (F.precision : ℤ))
+  have hb : 0 < b := zpow_pos (zero_lt_one.trans F.one_lt_radix) _
+  have hx₀ : 0 < x := hl₀.trans hlx
+  have hy₀ : 0 < y := hl₀.trans_le hyl
+  refine ⟨?_, ?_, ?_⟩
+  · by_cases hm : mode = .nearest
+    · have huN : F.unitRoundoff mode = b / 2 := by simp only [unitRoundoff_def, hm, ite_true, b]
+      rw [huN]
+      have hd := hnear hm
+      apply (div_lt_iff₀ hx₀).mpr
+      have hlt := mul_lt_mul_of_pos_left hlx (show 0 < b / 2 from by positivity)
+      nlinarith only [hd.trans (min_le_left _ _), hd.trans (min_le_right _ _), hgap, hlt]
+    · have huD : F.unitRoundoff mode = b := by
+        simp only [unitRoundoff_def, hm, ite_false, div_one, b]
+      rw [huD, he]
+      apply (div_lt_iff₀ hx₀).mpr
+      have hbound := mul_lt_mul_of_pos_left hlx hb
+      rw [abs_lt]
+      constructor <;> linarith only [hyl, hyu, hlx, hxu, hbound, hgap]
+  · apply (div_le_iff₀ hy₀).mpr
+    by_cases hm : mode = .nearest
+    · have huN : F.unitRoundoff mode = b / 2 := by simp only [unitRoundoff_def, hm, ite_true, b]
+      rw [huN]
+      have hd := hnear hm
+      have hly := mul_le_mul_of_nonneg_left hyl (show 0 ≤ b / 2 by positivity)
+      nlinarith only [hd.trans (min_le_left _ _), hd.trans (min_le_right _ _), hgap, hly]
+    · have huD : F.unitRoundoff mode = b := by
+        simp only [unitRoundoff_def, hm, ite_false, div_one, b]
+      rw [huD, he, abs_le]
+      have hly := mul_le_mul_of_nonneg_left hyl hb.le
+      constructor <;> linarith only [hyl, hyu, hlx, hxu, hgap, hly]
+  · intro hm
+    have huN : F.unitRoundoff mode = b / 2 := by simp only [unitRoundoff_def, hm, ite_true, b]
+    rw [huN]
+    exact abs_sub_div_le_of_le_bracket_midpoint (by positivity) hx₀ (hnear hm)
+      (by nlinarith only [hgap])
+
 /-- **Gaps 1.4 and 1.5.** Both relative-error representations on the normal range, including
 the sharper nearest-rounding bound. -/
 theorem IsRounding.exists_eq_mul_one_add {mode : RoundingMode} {rnd : ℝ → EReal} {x : ℝ}
@@ -401,7 +634,40 @@ theorem IsRounding.exists_eq_mul_one_add {mode : RoundingMode} {rnd : ℝ → ER
     ∃ y δ ε : ℝ, rnd x = (y : EReal) ∧ y = x * (1 + δ) ∧ y = x / (1 + ε) ∧
       |δ| < F.unitRoundoff mode ∧ |ε| ≤ F.unitRoundoff mode ∧
       (mode = .nearest → |δ| ≤ F.unitRoundoff mode / (1 + F.unitRoundoff mode)) := by
-  sorry
+  have hu₀ : 0 < F.unitRoundoff mode := by
+    rw [unitRoundoff_def]
+    exact div_pos (zpow_pos (zero_lt_one.trans F.one_lt_radix) _) (by split <;> norm_num)
+  by_cases hmem : x ∈ F.numbers
+  · refine ⟨x, 0, 0, h.apply_coe_of_mem hmem, ?_, ?_, ?_, ?_, ?_⟩
+    · simp only [add_zero, mul_one]
+    · simp only [add_zero, div_one]
+    · simpa only [abs_zero] using hu₀
+    · simpa only [abs_zero] using hu₀.le
+    · intro _
+      simp only [abs_zero]
+      positivity
+  have hxabs : |x| ∉ F.numbers := by
+    rcases le_total 0 x with hh | hh
+    · rwa [abs_of_nonneg hh]
+    · rwa [abs_of_nonpos hh, F.neg_mem_numbers_iff]
+  obtain ⟨l, hl, u, hu, hl₀, hlx, hxu, hgap⟩ := F.exists_bracket_of_mem_normalRange
+    hx.1 hx.2 hxabs
+  obtain ⟨y, hy, hyl, hyu, he, hnear⟩ :=
+    IsRounding.exists_coe_with_abs_mem_Icc F h hl₀ hl hu hlx.le hxu.le
+  have hx₀ : 0 < |x| := hl₀.trans hlx
+  have hy₀ : 0 < |y| := hl₀.trans_le hyl
+  have hxne : x ≠ 0 := abs_pos.mp hx₀
+  have hyne : y ≠ 0 := abs_pos.mp hy₀
+  have hδ : |y / x - 1| = |y - x| / |x| := by rw [div_sub_one hxne, abs_div]
+  have hε : |x / y - 1| = |y - x| / |y| := by rw [div_sub_one hyne, abs_div, abs_sub_comm x y]
+  obtain ⟨he₁, he₂, he₃⟩ := F.relative_rounding_bounds hl₀ hlx hxu hyl hyu hgap he hnear
+  refine ⟨y, y / x - 1, x / y - 1, hy, ?_, ?_, hδ.trans_lt he₁, hε.trans_le he₂,
+    fun hm ↦ hδ.trans_le (he₃ hm)⟩
+  · field_simp
+    ring
+  · rw [show 1 + (x / y - 1) = x / y from by ring, div_div_eq_mul_div]
+    field_simp
+
 
 /-- **Gap 1.5.** Addition below the normal range is exact with gradual underflow. -/
 theorem add_mem_numbers_of_abs_lt {a b : ℝ} (ha : a ∈ F.numbers) (hb : b ∈ F.numbers)

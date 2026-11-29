@@ -156,6 +156,40 @@ theorem ritz_parabolic_error_le (A : H →L[ℝ] H) (hpos : ∀ v, 0 ≤ inner �
     simpa only [sub_add_sub_cancel] using norm_add_le (uh T - Ru T) (Ru T - u T)
   linarith only [hθ, h0, hT']
 
+/-- For a positive quadratic form, the residual of a theta step with
+`1/2 ≤ θ ≤ 1` bounds the increase of the Hilbert norm in that step. -/
+theorem norm_sub_norm_le_theta_residual (A : H →L[ℝ] H)
+    (hpos : ∀ z, 0 ≤ inner ℝ (A z) z) {τ θ : ℝ} (hτ : 0 ≤ τ)
+    (hθ : θ ∈ Icc (1 / 2 : ℝ) 1) (x y : H) :
+    ‖x‖ - ‖y‖ ≤ ‖x - y + τ • A (θ • x + (1 - θ) • y)‖ := by
+  by_cases hxy : ‖x‖ ≤ ‖y‖
+  · exact (sub_nonpos.mpr hxy).trans (norm_nonneg _)
+  let w := θ • x + (1 - θ) • y
+  let r := x - y + τ • A w
+  let c := θ * ‖x‖ + (1 - θ) * ‖y‖
+  have hθ₀ : 0 < θ := (by norm_num : (0 : ℝ) < 1 / 2).trans_le hθ.1
+  have hc : 0 < c := add_pos_of_pos_of_nonneg
+    (mul_pos hθ₀ ((norm_nonneg y).trans_lt (lt_of_not_ge hxy)))
+    (mul_nonneg (sub_nonneg.mpr hθ.2) (norm_nonneg _))
+  have hw : ‖w‖ ≤ c := by
+    calc
+      _ ≤ ‖θ • x‖ + ‖(1 - θ) • y‖ := norm_add_le _ _
+      _ = _ := by simp only [norm_smul, Real.norm_eq_abs, abs_of_pos hθ₀,
+        abs_of_nonneg (sub_nonneg.mpr hθ.2), c]
+  have hcross := mul_le_mul_of_nonneg_left (real_inner_le_norm x y)
+    (by linarith only [hθ.1] : 0 ≤ 2 * θ - 1)
+  have hl : (‖x‖ - ‖y‖) * c ≤ inner ℝ (x - y) w := by
+    dsimp only [c, w]
+    simp only [inner_sub_left, inner_add_right, real_inner_smul_right, real_inner_self_eq_norm_sq,
+      real_inner_comm x y]
+    nlinarith only [hcross]
+  have hle : inner ℝ (x - y) w ≤ inner ℝ r w := by
+    dsimp only [r]
+    rw [inner_add_left, real_inner_smul_left]
+    exact le_add_of_nonneg_right (mul_nonneg hτ (hpos w))
+  exact le_of_mul_le_mul_right (hl.trans (hle.trans ((real_inner_le_norm r w).trans
+    (mul_le_mul_of_nonneg_left hw (norm_nonneg r))))) hc
+
 /-- **Gap 19.3.** The theta method with `θ ∈ [1/2, 1]` (backward Euler at `θ = 1`,
 Crank--Nicolson at `θ = 1/2`) accumulates at most the summed local defect when the stiffness
 operator is positive. The hypotheses force `0 ≤ δ`. -/
@@ -167,7 +201,24 @@ theorem parabolic_timeStepping_error_le [CompleteSpace H]
     (hu : ∀ n, ‖u (n + 1) - u n + τ • A (θ • u (n + 1) + (1 - θ) • u n) - τ • g n‖ ≤ δ)
     (n : ℕ) :
     ‖U n - u n‖ ≤ ‖U 0 - u 0‖ + n * δ := by
-  sorry
+  let e (n : ℕ) := U n - u n
+  have hstep (k : ℕ) : ‖e (k + 1)‖ - ‖e k‖ ≤ δ := by
+    refine (norm_sub_norm_le_theta_residual A hpos hτ hθ (e (k + 1)) (e k)).trans ?_
+    have he :
+        e (k + 1) - e k + τ • A (θ • e (k + 1) + (1 - θ) • e k) =
+          -(u (k + 1) - u k + τ • A (θ • u (k + 1) + (1 - θ) • u k) - τ • g k) := by
+      rw [← hU k]
+      simp only [e, map_add, map_sub, smul_add, smul_sub]
+      abel
+    rw [he, norm_neg]
+    exact hu k
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Nat.cast_succ]
+    have hs := hstep n
+    dsimp only [e] at hs
+    linarith only [ih, hs]
 
 end Parabolic
 

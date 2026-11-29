@@ -5,7 +5,9 @@ public import Mathlib.Analysis.Matrix.Spectrum
 public import Mathlib.LinearAlgebra.Matrix.Hessenberg.Defs
 public import Mathlib.RingTheory.Polynomial.Chebyshev
 
+import Mathlib.Analysis.InnerProductSpace.GramSchmidtOrtho
 import NASC.Support.LinearAlgebra
+import TauCeti.LinearAlgebra.Matrix.Triangular
 
 /-!
 # Eigenvalue and singular value computations
@@ -14,8 +16,9 @@ Schur and singular value factorizations, power and Rayleigh quotient iterations,
 algorithm, Hessenberg reduction and shifted QR steps, backward error of unitary reductions,
 Arnoldi and Lanczos (Kaniel–Paige–Saad), Golub–Kahan bidiagonalization, Keldysh's theorem and
 block companion linearizations of matrix polynomials. The singular value factorization uses
-TauCeti’s rectangular operator decomposition. Gap numbers refer to section 4 of
-`GAPS.md`.
+TauCeti’s rectangular operator decomposition. Shifted QR uses TauCeti’s diagonal formula
+for the inverse of an upper triangular matrix. The Arnoldi frame uses Mathlib's
+normalized Gram–Schmidt construction. Gap numbers refer to section 4 of `GAPS.md`.
 
 ## Notation
 
@@ -104,18 +107,139 @@ def powerStep {𝕜 E : Type*} [RCLike 𝕜] [NormedAddCommGroup E] [NormedSpace
 theorem powerStep_def {𝕜 E : Type*} [RCLike 𝕜] [NormedAddCommGroup E] [NormedSpace 𝕜 E]
     (A : E →ₗ[𝕜] E) (x : E) : powerStep A x = ((‖A x‖⁻¹ : ℝ) : 𝕜) • A x := (rfl)
 
+/-- A nonzero orbit is normalized after each step, equivalently after the full power. -/
+theorem powerStep_iterate_eq_inv_norm_smul_pow {𝕜 E : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup E] [NormedSpace 𝕜 E] (A : E →ₗ[𝕜] E) (v : E)
+    (hv : ‖v‖ = 1) (hne : ∀ k, (A ^ k) v ≠ 0) (k : ℕ) :
+    (powerStep A)^[k] v = (↑‖(A ^ k) v‖⁻¹ : 𝕜) • (A ^ k) v := by
+  induction k with
+  | zero => simp [hv]
+  | succ k ih =>
+    rw [Function.iterate_succ_apply', ih, powerStep_def, map_smul, ← mul_apply_eq_comp,
+      ← pow_succ', norm_smul, RCLike.norm_ofReal, abs_of_nonneg (by positivity),
+      smul_smul, ← RCLike.ofReal_mul]
+    have hz : ‖(A ^ k) v‖ ≠ 0 := norm_ne_zero_iff.mpr (hne k)
+    have hS : ‖(A ^ (k + 1)) v‖ ≠ 0 := norm_ne_zero_iff.mpr (hne (k + 1))
+    congr 2
+    field_simp
+
+/-- Normalization changes the error from a unit vector by at most a factor of two. -/
+theorem norm_normalize_sub_le_two_mul_norm_sub {𝕜 E : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup E] [NormedSpace 𝕜 E] {v u : E} (hv : v ≠ 0) (hu : ‖u‖ = 1) :
+    ‖(↑‖v‖⁻¹ : 𝕜) • v - u‖ ≤ 2 * ‖v - u‖ := by
+  let r : 𝕜 := ↑‖v‖⁻¹
+  have h₀ : ‖v‖ ≠ 0 := norm_ne_zero_iff.mpr hv
+  have hdiff : ‖r • v - v‖ = |1 - ‖v‖| := by
+    have hh : r • v - v = (r - 1) • v := by rw [sub_smul, one_smul]
+    rw [hh, norm_smul]
+    have hnorm : ‖r - 1‖ = |‖v‖⁻¹ - 1| := by
+      rw [← RCLike.norm_ofReal (K := 𝕜), RCLike.ofReal_sub, RCLike.ofReal_one]
+    calc
+      _ = |(‖v‖⁻¹ - 1) * ‖v‖| := by rw [hnorm, abs_mul, abs_of_nonneg (norm_nonneg v)]
+      _ = _ := by rw [sub_mul, inv_mul_cancel₀ h₀, one_mul]
+  calc
+    _ ≤ ‖r • v - v‖ + ‖v - u‖ := norm_sub_le_norm_sub_add_norm_sub _ _ _
+    _ ≤ _ := by
+      have h := abs_norm_sub_norm_le v u
+      rw [hu, abs_sub_comm] at h
+      linarith only [h, hdiff]
+
+/-- The coefficient of an eigenbasis vector in a power of an endomorphism is the original
+coefficient multiplied by the corresponding power of its eigenvalue. -/
+theorem repr_pow_apply_of_eigenbasis {𝕜 E ι : Type*} [Field 𝕜] [AddCommGroup E]
+    [Module 𝕜 E] (A : E →ₗ[𝕜] E) (B : Module.Basis ι 𝕜 E) (eigs : ι → 𝕜)
+    (hB : ∀ i, A (B i) = eigs i • B i) (v : E) (k : ℕ) (i : ι) :
+    B.repr ((A ^ k) v) i = eigs i ^ k * B.repr v i := by
+  have hpow (j : ι) : (A ^ k) (B j) = eigs j ^ k • B j := by
+    induction k with
+    | zero => simp
+    | succ k ih => rw [pow_succ', mul_apply_eq_comp, ih, map_smul, hB, smul_smul, pow_succ]
+  classical
+  let e : E →ₗ[𝕜] 𝕜 := (Finsupp.lapply i).comp B.repr.toLinearMap
+  have hmap : e ∘ₗ (A ^ k) = eigs i ^ k • e := by
+    apply B.ext
+    intro j
+    simp only [LinearMap.comp_apply, e, LinearMap.smul_apply, LinearEquiv.coe_coe,
+      Finsupp.lapply_apply, hpow, map_smul, Module.Basis.repr_self, smul_eq_mul]
+    by_cases hij : i = j <;> simp [hij]
+  exact congrFun (congrArg DFunLike.coe hmap) v
+
+/-- If one basis coordinate is one, the distance to that basis vector is bounded
+by the sum of the norms of the other terms in the basis expansion. -/
+theorem norm_sub_basis_le_sum_norm_repr {𝕜 E ι : Type*} [Field 𝕜] [NormedAddCommGroup E]
+    [Module 𝕜 E] [Fintype ι] [DecidableEq ι] (B : Module.Basis ι 𝕜 E) {v : E} {i₀ : ι}
+    (h : B.repr v i₀ = 1) :
+    ‖v - B i₀‖ ≤ ∑ i ∈ Finset.univ.erase i₀, ‖B.repr v i • B i‖ := by
+  have he := Finset.add_sum_erase Finset.univ (fun i ↦ B.repr v i • B i) (Finset.mem_univ i₀)
+  rw [B.sum_repr, h, one_smul] at he
+  have ht : v - B i₀ = ∑ i ∈ Finset.univ.erase i₀, B.repr v i • B i := by
+    calc
+      v - B i₀ = (B i₀ + ∑ i ∈ Finset.univ.erase i₀, B.repr v i • B i) - B i₀ :=
+        congrArg (fun x ↦ x - B i₀) he.symm
+      _ = _ := add_sub_cancel_left _ _
+  rw [ht]
+  exact norm_sum_le _ _
+
 /-- **Gap 4.4.** The normalized power method converges up to a unit phase to a dominant unit
 eigenvector, at a rate fixed by the spectral ratio. The space is any normed space with an
-eigenbasis indexed by a finite type. -/
+eigenbasis indexed by a finite type. Gap 4.4 specifies a nonnegative spectral ratio smaller
+than one. The finite-step estimate also follows from the eigenvalue comparisons alone. -/
 theorem exists_phase_norm_powerStep_iterate_sub_le {𝕜 E ι : Type*} [RCLike 𝕜]
     [NormedAddCommGroup E] [NormedSpace 𝕜 E] [Fintype ι] (A : E →ₗ[𝕜] E)
     (B : Module.Basis ι 𝕜 E) (i₀ : ι) (eigs : ι → 𝕜) (v : E) {q : ℝ}
     (hB : ∀ i, A (B i) = eigs i • B i) (hunit : ‖B i₀‖ = 1) (hv : ‖v‖ = 1)
-    (hcoord : B.repr v i₀ ≠ 0) (h₀ : eigs i₀ ≠ 0) (hq : 0 ≤ q) (hq' : q < 1)
+    (hcoord : B.repr v i₀ ≠ 0) (h₀ : eigs i₀ ≠ 0) (_hq : 0 ≤ q) (_hq' : q < 1)
     (hgap : ∀ i ≠ i₀, ‖eigs i‖ ≤ q * ‖eigs i₀‖) :
     ∃ C ≥ (0 : ℝ), ∀ k, ∃ phase : 𝕜, ‖phase‖ = 1 ∧
       ‖(powerStep A)^[k] v‖ = 1 ∧ ‖phase • (powerStep A)^[k] v - B i₀‖ ≤ C * q ^ k := by
-  sorry
+  classical
+  let c (k : ℕ) := eigs i₀ ^ k * B.repr v i₀
+  have hc (k : ℕ) : c k ≠ 0 := mul_ne_zero (pow_ne_zero _ h₀) hcoord
+  have hne (k : ℕ) : (A ^ k) v ≠ 0 := fun h ↦ hc k (by
+    simpa only [h, map_zero, Finsupp.zero_apply] using (repr_pow_apply_of_eigenbasis A B eigs hB
+      v k i₀).symm)
+  let a (i : ι) := ‖B.repr v i‖ / ‖B.repr v i₀‖ * ‖B i‖
+  let C := ∑ i ∈ Finset.univ.erase i₀, a i
+  have hC : 0 ≤ C := Finset.sum_nonneg fun i _ ↦ by dsimp only [a]; positivity
+  refine ⟨2 * C, by positivity, fun k ↦ ?_⟩
+  let w := (c k)⁻¹ • (A ^ k) v
+  have hw : w ≠ 0 := smul_ne_zero (inv_ne_zero (hc k)) (hne k)
+  have hcoef (i : ι) : B.repr w i = (c k)⁻¹ * (eigs i ^ k * B.repr v i) := by
+    simp only [w, map_smul, Finsupp.smul_apply, smul_eq_mul,
+      repr_pow_apply_of_eigenbasis A B eigs hB]
+  have hnear : ‖w - B i₀‖ ≤ C * q ^ k := by
+    have hhead : B.repr w i₀ = 1 := by rw [hcoef, ← (rfl : c k = _), inv_mul_cancel₀ (hc k)]
+    rw [Finset.sum_mul]
+    refine (norm_sub_basis_le_sum_norm_repr B hhead).trans
+      (Finset.sum_le_sum fun i hi ↦ ?_)
+    have hi' := (Finset.mem_erase.mp hi).1
+    have hratio : ‖eigs i‖ / ‖eigs i₀‖ ≤ q :=
+      (div_le_iff₀ (norm_pos_iff.mpr h₀)).mpr (hgap i hi')
+    have hrearrange :
+        ‖B.repr w i • B i‖ = a i * (‖eigs i‖ / ‖eigs i₀‖) ^ k := by
+      rw [hcoef, norm_smul, norm_mul, norm_mul, norm_inv, norm_pow]
+      dsimp only [a, c]
+      rw [norm_mul, norm_pow, div_pow]
+      field_simp [norm_ne_zero_iff.mpr h₀, norm_ne_zero_iff.mpr hcoord]
+    rw [hrearrange]
+    exact mul_le_mul (le_refl _) (pow_le_pow_left₀ (by positivity) hratio _)
+      (pow_nonneg (by positivity) _) (by dsimp only [a]; positivity)
+  let phase : 𝕜 := (↑‖c k‖ : 𝕜) * (c k)⁻¹
+  have hphase : ‖phase‖ = 1 := by
+    simp only [phase, norm_mul, RCLike.norm_ofReal, abs_of_nonneg (norm_nonneg _), norm_inv]
+    exact mul_inv_cancel₀ (norm_ne_zero_iff.mpr (hc k))
+  have hiter := powerStep_iterate_eq_inv_norm_smul_pow A v hv hne k
+  have hunit' : ‖(powerStep A)^[k] v‖ = 1 := by
+    rw [hiter, norm_smul, RCLike.norm_ofReal, abs_of_nonneg (by positivity),
+      inv_mul_cancel₀ (norm_ne_zero_iff.mpr (hne k))]
+  refine ⟨phase, hphase, hunit', ?_⟩
+  have heq : phase • (powerStep A)^[k] v = (↑‖w‖⁻¹ : 𝕜) • w := by
+    rw [hiter]
+    simp only [w, phase, norm_smul, norm_inv, mul_inv, smul_smul,
+      RCLike.ofReal_mul, inv_inv, mul_right_comm]
+  rw [heq, mul_assoc]
+  exact (norm_normalize_sub_le_two_mul_norm_sub hw hunit).trans
+    (mul_le_mul_of_nonneg_left hnear zero_le_two)
 
 /-- **Gap 4.5.** Local cubic error for Rayleigh quotient iteration at a simple real
 symmetric eigenpair, whenever the shifted linear solve is nonsingular. -/
@@ -257,6 +381,34 @@ theorem isUnreducedHessenberg_iff {R : Type*} [Zero R] {n : ℕ} {H : Matrix (Fi
         ∀ i j : Fin n, i.val = j.val + 1 → H i j ≠ 0 := by
   rw [IsUnreducedHessenberg, Matrix.isUpperHessenberg_fin_iff]
 
+/-- Right multiplication by an upper triangular matrix scales each Hessenberg entry
+on or below the subdiagonal by the corresponding column's diagonal entry. -/
+theorem mul_apply_of_isUpperHessenberg_of_isUpperTriangular
+    {R : Type*} [NonUnitalNonAssocSemiring R] {n : ℕ}
+    {H U : Matrix (Fin n) (Fin n) R} (hH : H.IsUpperHessenberg)
+    (hU : U.IsUpperTriangular) {i j : Fin n} (hij : j.val + 1 ≤ i.val) :
+    (H * U) i j = H i j * U j j := by
+  rw [Matrix.mul_apply]
+  refine Finset.sum_eq_single_of_mem j (Finset.mem_univ _) fun k _ hk ↦ ?_
+  rcases lt_or_gt_of_ne hk with h | h
+  · have hv : k.val < j.val := h
+    rw [Matrix.isUpperHessenberg_fin_iff.mp hH i k (by omega), zero_mul]
+  · rw [hU h, mul_zero]
+
+/-- Left multiplication by an upper triangular matrix scales each Hessenberg entry
+on or below the subdiagonal by the corresponding row's diagonal entry. -/
+theorem mul_apply_of_isUpperTriangular_of_isUpperHessenberg
+    {R : Type*} [NonUnitalNonAssocSemiring R] {n : ℕ}
+    {H U : Matrix (Fin n) (Fin n) R} (hU : U.IsUpperTriangular)
+    (hH : H.IsUpperHessenberg) {i j : Fin n} (hij : j.val + 1 ≤ i.val) :
+    (U * H) i j = U i i * H i j := by
+  rw [Matrix.mul_apply]
+  refine Finset.sum_eq_single_of_mem i (Finset.mem_univ _) fun k _ hk ↦ ?_
+  rcases lt_or_gt_of_ne hk with h | h
+  · rw [hU h, zero_mul]
+  · have hv : i.val < k.val := h
+    rw [Matrix.isUpperHessenberg_fin_iff.mp hH k j (by omega), mul_zero]
+
 /-- **Gap 4.8.** A nonsingular shifted QR step is a unitary similarity and preserves the
 unreduced Hessenberg form. -/
 theorem IsUnreducedHessenberg.shifted_qr_step {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
@@ -264,7 +416,48 @@ theorem IsUnreducedHessenberg.shifted_qr_step {𝕜 : Type*} [RCLike 𝕜] {n : 
     (hQ : Q ∈ unitary (Matrix (Fin n) (Fin n) 𝕜)) (hR : R.IsUpperTriangular)
     (hQR : H - shift • 1 = Q * R) (hne : R.det ≠ 0) :
     R * Q + shift • 1 = Qᴴ * H * Q ∧ IsUnreducedHessenberg (R * Q + shift • 1) := by
-  sorry
+  have hQQ : Qᴴ * Q = 1 := Unitary.star_mul_self_of_mem hQ
+  have hu : IsUnit R.det := isUnit_iff_ne_zero.mpr hne
+  let _ : Invertible R.det := hu.invertible
+  let _ : Invertible R := Matrix.invertibleOfDetInvertible R
+  have hRi : (R⁻¹).IsUpperTriangular := Matrix.blockTriangular_inv_of_blockTriangular hR
+  have hscale (i j : Fin n) (hij : j.val + 1 ≤ i.val) :
+      (shift • (1 : Matrix (Fin n) (Fin n) 𝕜)) i j = 0 := by
+    have hn : i ≠ j := fun h ↦ by
+      have := Fin.val_eq_of_eq h
+      omega
+    rw [Matrix.smul_apply, Matrix.one_apply_ne hn, smul_zero]
+  have hS : (H - shift • (1 : Matrix (Fin n) (Fin n) 𝕜)).IsUpperHessenberg :=
+    Matrix.isUpperHessenberg_fin_iff.mpr fun i j h ↦ by
+      rw [Matrix.sub_apply, hscale i j h.le, sub_zero,
+        Matrix.isUpperHessenberg_fin_iff.mp hH.1 i j h]
+  have hqeq (i j : Fin n) (hij : j.val + 1 ≤ i.val) :
+      Q i j = H i j * (R⁻¹) j j := by
+    have he : Q = (H - shift • 1) * R⁻¹ := by
+      rw [hQR, Matrix.mul_assoc, Matrix.mul_nonsing_inv _ hu, Matrix.mul_one]
+    rw [he, mul_apply_of_isUpperHessenberg_of_isUpperTriangular hS hRi hij, Matrix.sub_apply,
+      hscale i j hij, sub_zero]
+  have hQH : Q.IsUpperHessenberg := Matrix.isUpperHessenberg_fin_iff.mpr fun i j h ↦ by
+    rw [hqeq i j h.le, Matrix.isUpperHessenberg_fin_iff.mp hH.1 i j h, zero_mul]
+  have hentry (i j : Fin n) (hij : j.val + 1 ≤ i.val) :
+      (R * Q + shift • (1 : Matrix (Fin n) (Fin n) 𝕜)) i j =
+        R i i * H i j * (R⁻¹) j j := by
+    rw [Matrix.add_apply, hscale i j hij, add_zero,
+      mul_apply_of_isUpperTriangular_of_isUpperHessenberg hR hQH hij, hqeq i j hij,
+      mul_assoc]
+  have hsimilar : Qᴴ * (H - shift • (1 : Matrix (Fin n) (Fin n) 𝕜)) * Q = R * Q := by
+    rw [hQR, ← Matrix.mul_assoc, hQQ, Matrix.one_mul]
+  have hshift : Qᴴ * (shift • (1 : Matrix (Fin n) (Fin n) 𝕜)) * Q = shift • 1 := by
+    rw [Matrix.mul_smul, Matrix.mul_one, Matrix.smul_mul, hQQ]
+  rw [Matrix.mul_sub, Matrix.sub_mul, hshift] at hsimilar
+  refine ⟨eq_sub_iff_add_eq.mp hsimilar.symm, Matrix.isUpperHessenberg_fin_iff.mpr ?_, ?_⟩
+  · intro i j h
+    rw [hentry i j h.le, Matrix.isUpperHessenberg_fin_iff.mp hH.1 i j h, mul_zero, zero_mul]
+  · intro i j h
+    rw [hentry i j h.ge]
+    -- TauCeti gives the diagonal entries of the inverse of the triangular factor.
+    exact mul_ne_zero (mul_ne_zero (hR.det_ne_zero_iff.mp hne i) (hH.2 i j h))
+      (left_ne_zero_of_mul (Matrix.inv_apply_diag_mul_of_isUpperTriangular hR j ▸ one_ne_zero))
 
 /-- **Gap 4.10.** Backward errors for successive unitary reductions add, with the
 second error budget scaled by the first perturbed matrix norm. -/
@@ -334,6 +527,92 @@ theorem krylovSubmodule_mono {𝕜 E : Type*} [Field 𝕜] [AddCommGroup E] [Mod
   rintro _ ⟨j, rfl⟩
   exact ⟨Fin.castLE hkl j, rfl⟩
 
+/-- Applying an endomorphism raises the order of its Krylov space by at most one. -/
+theorem map_krylovSubmodule_le_succ {𝕜 E : Type*} [Field 𝕜] [AddCommGroup E] [Module 𝕜 E]
+    (A : E →ₗ[𝕜] E) (b : E) (k : ℕ) :
+    (krylovSubmodule A b k).map A ≤ krylovSubmodule A b (k + 1) := by
+  rw [krylovSubmodule_def, krylovSubmodule_def, Submodule.map_span]
+  apply Submodule.span_mono
+  rintro _ ⟨_, ⟨j, rfl⟩, rfl⟩
+  exact ⟨j.succ, by simp only [Fin.val_succ, pow_succ', mul_apply_eq_comp]⟩
+
+/-- The span of any initial segment of a finite vector family is unchanged by
+normalized Gram–Schmidt. -/
+private theorem span_range_gramSchmidtNormed_krylov {𝕜 E : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup E] [InnerProductSpace 𝕜 E]
+    {k m : ℕ} (A : E →ₗ[𝕜] E) (b : E) (hk : k ≤ m) :
+    Submodule.span 𝕜 (Set.range fun j : Fin k ↦
+      InnerProductSpace.gramSchmidtNormed 𝕜 (fun i : Fin m ↦ (A ^ i.val) b) (Fin.castLE hk j)) =
+      krylovSubmodule A b k := by
+  rw [krylovSubmodule_def]
+  let f (i : Fin m) := (A ^ i.val) b
+  -- The two indexings differ by the inclusion of the shorter finite type.
+  change Submodule.span 𝕜 (Set.range fun j : Fin k ↦
+    InnerProductSpace.gramSchmidtNormed 𝕜 f (Fin.castLE hk j)) =
+    Submodule.span 𝕜 (Set.range fun j : Fin k ↦ f (Fin.castLE hk j))
+
+  cases k with
+  | zero => simp [Set.range_eq_empty]
+  | succ k =>
+    let j : Fin m := ⟨k, by omega⟩
+    have him (g : Fin m → E) :
+        Set.range (fun i : Fin (k + 1) ↦ g (Fin.castLE hk i)) = g '' Set.Iic j := by
+      ext x
+      constructor
+      · rintro ⟨i, rfl⟩
+        exact ⟨Fin.castLE hk i, by
+          have := i.isLt
+          change i.val ≤ k
+          omega, rfl⟩
+      · rintro ⟨i, hi, rfl⟩
+        have hle : i.val ≤ k := hi
+        exact ⟨⟨i.val, by omega⟩, rfl⟩
+    -- Mathlib's prefix-span theorem applies before normalizing the orthogonal vectors.
+    rw [him, him, InnerProductSpace.span_gramSchmidtNormed,
+      InnerProductSpace.span_gramSchmidt_Iic]
+
+/-- A column of a matrix is the image of the corresponding Euclidean basis vector. -/
+theorem toEuclideanLin_basisFun_eq_toLp_col {𝕜 ι κ : Type*} [RCLike 𝕜]
+    [Fintype ι] [DecidableEq ι] [Fintype κ] [DecidableEq κ]
+    (Q : Matrix ι κ 𝕜) (j : κ) :
+    Q.toEuclideanLin (EuclideanSpace.basisFun κ 𝕜 j) =
+      WithLp.toLp 2 (Q.col j) := by
+  rw [EuclideanSpace.basisFun_apply, Matrix.toLpLin_apply]
+  -- A single basis vector is the lift of its one-hot coordinate function.
+  change WithLp.toLp 2 (Q *ᵥ Pi.single j 1) = WithLp.toLp 2 (Q.col j)
+  rw [Matrix.mulVec_single_one]
+
+/-- A Krylov prefix frame has zero compressed entries strictly below the subdiagonal,
+because one application of the operator increases the Krylov order by at most one. -/
+theorem inner_apply_eq_zero_of_orthonormal_krylov_prefix {𝕜 E : Type*} [RCLike 𝕜]
+    [NormedAddCommGroup E] [InnerProductSpace 𝕜 E] {m : ℕ}
+    (L : E →ₗ[𝕜] E) (b : E) (q : Fin m → E) (ho : Orthonormal 𝕜 q)
+    (hprefix : ∀ (k : ℕ) (hk : k ≤ m),
+      Submodule.span 𝕜 (Set.range fun j : Fin k ↦ q (Fin.castLE hk j)) =
+        krylovSubmodule L b k)
+    {i j : Fin m} (hij : j.val + 1 < i.val) : ⟪q i, L (q j)⟫_𝕜 = 0 := by
+  have hj : j.val + 1 ≤ m := j.isLt
+  have hj' : j.val + 2 ≤ m := by omega
+  have hqj : q j ∈ krylovSubmodule L b (j.val + 1) := by
+    rw [← hprefix (j.val + 1) hj]
+    exact Submodule.subset_span ⟨Fin.last _, rfl⟩
+  have hAq := map_krylovSubmodule_le_succ L b (j.val + 1)
+    (Submodule.mem_map_of_mem hqj)
+  rw [← hprefix (j.val + 2) hj'] at hAq
+  have hle : Submodule.span 𝕜
+      (Set.range fun j' : Fin (j.val + 2) ↦ q (Fin.castLE hj' j')) ≤
+      ((innerSL 𝕜 (q i)).toLinearMap).ker := by
+    apply Submodule.span_le.mpr
+    rintro _ ⟨j', rfl⟩
+    apply LinearMap.mem_ker.mpr
+    have horth := (orthonormal_iff_ite.mp ho i (Fin.castLE hj' j')).trans
+      (ite_eq_right fun h ↦ by
+        have hv : i.val = j'.val := Fin.val_eq_of_eq h
+        have := j'.isLt
+        omega)
+    simpa only [ContinuousLinearMap.coe_coe, innerSL_apply_apply] using horth
+  exact hle hAq
+
 /-- **Gap 4.13.** A full-dimensional Krylov space has a prefix-compatible orthonormal
 Arnoldi frame whose compressed operator is upper Hessenberg. -/
 theorem exists_arnoldiFrame {𝕜 : Type*} [RCLike 𝕜] {n m : ℕ}
@@ -344,7 +623,53 @@ theorem exists_arnoldiFrame {𝕜 : Type*} [RCLike 𝕜] {n m : ℕ}
         (Q.submatrix id (Fin.castLE hk)).toEuclideanLin.range =
           krylovSubmodule A.toEuclideanLin b k) ∧
       (Qᴴ * A * Q).IsUpperHessenberg := by
-  sorry
+  classical
+  let L := A.toEuclideanLin
+  let f (j : Fin m) := (L ^ j.val) b
+  let q := InnerProductSpace.gramSchmidtNormed 𝕜 f
+  have hspan : Submodule.span 𝕜 (Set.range f) = krylovSubmodule A.toEuclideanLin b m := rfl
+  have hf : LinearIndependent 𝕜 f := linearIndependent_iff_card_eq_finrank_span.mpr (by
+    rw [Set.finrank, Fintype.card_fin, hspan, h])
+  have ho : Orthonormal 𝕜 q := InnerProductSpace.gramSchmidtNormed_orthonormal hf
+  let Q : Matrix (Fin n) (Fin m) 𝕜 := Matrix.of fun i j ↦ q j i
+  have hq (i : Fin m) : Q.toEuclideanLin (EuclideanSpace.basisFun (Fin m) 𝕜 i) = q i := by
+    rw [toEuclideanLin_basisFun_eq_toLp_col]
+    rfl
+  have he (M : Matrix (Fin n) (Fin n) 𝕜) (i j : Fin m) :
+      (Qᴴ * M * Q) i j = ⟪q i, M.toEuclideanLin (q j)⟫_𝕜 := by
+    let e := EuclideanSpace.basisFun (Fin m) 𝕜
+    calc
+      _ = ⟪e i, (Qᴴ * M * Q).toEuclideanLin (e j)⟫_𝕜 := by
+        rw [EuclideanSpace.basisFun_inner, toEuclideanLin_basisFun_eq_toLp_col]
+        rfl
+      _ = _ := by
+        rw [Matrix.mul_assoc, Matrix.toLpLin_mul_same, Matrix.toLpLin_mul_same,
+          LinearMap.comp_apply, LinearMap.comp_apply,
+          Matrix.toEuclideanLin_conjTranspose_eq_adjoint, LinearMap.adjoint_inner_right, hq, hq]
+  have hprefix (k : ℕ) (hk : k ≤ m) :
+      Submodule.span 𝕜 (Set.range fun j : Fin k ↦ q (Fin.castLE hk j)) =
+        krylovSubmodule L b k := span_range_gramSchmidtNormed_krylov L b hk
+  refine ⟨Q, ?_, ?_, Matrix.isUpperHessenberg_fin_iff.mpr ?_⟩
+  · ext i j
+    rw [← Matrix.mul_one Qᴴ, he, Matrix.toLpLin_one, LinearMap.id_apply,
+      Matrix.one_apply, orthonormal_iff_ite.mp ho]
+  · intro k hk
+    let e := EuclideanSpace.basisFun (Fin k) 𝕜
+    let T := (Q.submatrix id (Fin.castLE hk)).toEuclideanLin
+    have hTe (j : Fin k) : T (e j) = q (Fin.castLE hk j) := by
+      dsimp only [T]
+      rw [toEuclideanLin_basisFun_eq_toLp_col]
+      rfl
+    calc
+      T.range = (Submodule.span 𝕜 (Set.range e)).map T := by
+        rw [← OrthonormalBasis.coe_toBasis, e.toBasis.span_eq, Submodule.map_top]
+      _ = _ := by
+        rw [Submodule.map_span, ← Set.range_comp]
+        refine Eq.trans ?_ (hprefix k hk)
+        exact congrArg (fun g ↦ Submodule.span 𝕜 (Set.range g)) (funext hTe)
+  · intro i j hij
+    rw [he]
+    exact inner_apply_eq_zero_of_orthonormal_krylov_prefix L b q ho hprefix hij
 
 /-- **Gap 4.14.** Kaniel–Paige–Saad: the upper Ritz value has the Chebyshev lower bound from
 the leading spectral separation and the angle of the initial vector. -/
@@ -412,13 +737,6 @@ theorem blockCompanionPencil_apply {R : Type*} [CommRing R] {n : ℕ} (d : ℕ)
       else if a ≠ b then 0
       else if i = j then 1
       else if i.val = j.val + 1 then -z else 0 := (rfl)
-
-/-- **Gap 4.19.** The determinant of the block companion pencil equals the polynomial
-determinant, including the singular-polynomial case. -/
-theorem det_blockCompanionPencil {R : Type*} [CommRing R] {n : ℕ} (d : ℕ)
-    (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R) :
-    (blockCompanionPencil d D z).det = (∑ j ∈ Finset.range (d + 2), z ^ j • D j).det := by
-  sorry
 
 /-- The lower rows of a block companion pencil encode the shift equations. -/
 private theorem blockCompanionPencil_mulVec_succ {R : Type*} [CommRing R] {d n : ℕ}
@@ -488,6 +806,97 @@ private theorem blockCompanionPencil_mulVec_zero {R : Type*} [CommRing R] {d n :
       rw [Fin.sum_univ_eq_sum_range (fun j ↦ z ^ j * (D j *ᵥ v) a), ← Finset.sum_range_succ,
         Matrix.sum_mulVec]
       simp only [Finset.sum_apply, Matrix.smul_mulVec, Pi.smul_apply, smul_eq_mul]
+
+/-- The nonleading principal part of the companion pencil is block lower triangular
+with identity blocks. -/
+private theorem det_blockCompanionPencil_submatrix_succ {R : Type*} [CommRing R] {d n : ℕ}
+    (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R) :
+    ((blockCompanionPencil d D z).submatrix
+      (fun i : Fin d × Fin n ↦ (i.1.succ, i.2))
+      (fun i : Fin d × Fin n ↦ (i.1.succ, i.2))).det = 1 := by
+  classical
+  let B := (blockCompanionPencil d D z).submatrix
+    (fun i : Fin d × Fin n ↦ (i.1.succ, i.2))
+    (fun i : Fin d × Fin n ↦ (i.1.succ, i.2))
+  let b (i : Fin d × Fin n) : (Fin d)ᵒᵈ := OrderDual.toDual i.1
+  have hB : B.BlockTriangular b := by
+    rintro ⟨i, a⟩ ⟨j, c⟩ h
+    have hij : i.val < j.val := h
+    have hs : i.succ ≠ j.succ := fun he ↦ by
+      have := Fin.val_eq_of_eq he
+      simp only [Fin.val_succ] at this
+      omega
+    have hs' : i.val ≠ j.val + 1 := by omega
+    simp [B, blockCompanionPencil_apply, hs, hs']
+  rw [hB.det]
+  refine Finset.prod_eq_one fun j _ ↦ ?_
+  suffices B.toSquareBlock b j = 1 by rw [this, Matrix.det_one]
+  ext i k
+  have h : i.1.1 = k.1.1 := i.2.trans k.2.symm
+  have hk : i = k ↔ i.1.2 = k.1.2 := by
+    constructor
+    · exact fun he ↦ congrArg (fun t ↦ t.1.2) he
+    · exact fun he ↦ Subtype.ext (Prod.ext h he)
+  simp [B, Matrix.toSquareBlock_def, blockCompanionPencil_apply, h, Matrix.one_apply, hk]
+
+/-- **Gap 4.19.** The determinant of the block companion pencil equals the polynomial
+determinant, including the singular-polynomial case. -/
+theorem det_blockCompanionPencil {R : Type*} [CommRing R] {n : ℕ} (d : ℕ)
+    (D : ℕ → Matrix (Fin n) (Fin n) R) (z : R) :
+    (blockCompanionPencil d D z).det = (∑ j ∈ Finset.range (d + 2), z ^ j • D j).det := by
+  classical
+  let e : Fin n ⊕ (Fin d × Fin n) ≃ Fin (d + 1) × Fin n :=
+    { toFun := Sum.elim (fun a ↦ (0, a)) (fun i ↦ (i.1.succ, i.2))
+      invFun := fun i ↦ Fin.cases (.inl i.2) (fun k ↦ .inr (k, i.2)) i.1
+      left_inv := by rintro (a | ⟨i, a⟩) <;> simp
+      right_inv := by
+        rintro ⟨i, a⟩
+        induction i using Fin.cases <;> simp }
+  let M := blockCompanionPencil d D z
+  let S := M.submatrix e e
+  let P := ∑ j ∈ Finset.range (d + 2), z ^ j • D j
+  let delta (a : Fin n) : Fin n → R := Pi.single a 1
+  let L : Matrix (Fin d × Fin n) (Fin n) R :=
+    fun i a ↦ z ^ i.1.succ.val * delta a i.2
+  let T : Matrix (Fin n ⊕ (Fin d × Fin n)) (Fin n ⊕ (Fin d × Fin n)) R :=
+    fromBlocks 1 0 L 1
+  have hT : T.det = 1 := by
+    simp [T]
+  have hcol (i : Fin n ⊕ (Fin d × Fin n)) (a : Fin n) :
+      T i (.inl a) = z ^ (e i).1.val * delta a (e i).2 := by
+    cases i with
+    | inl b =>
+      simp only [T, e, Equiv.coe_fn_mk, Sum.elim_inl, fromBlocks_apply₁₁,
+        Fin.val_zero, pow_zero, one_mul, delta, Pi.single_apply, Matrix.one_apply, eq_comm]
+    | inr b => rfl
+  have hSTcol (i : Fin n ⊕ (Fin d × Fin n)) (a : Fin n) :
+      (S * T) i (.inl a) =
+        (M *ᵥ fun j ↦ z ^ j.1.val * delta a j.2) (e i) := by
+    rw [Matrix.mul_apply, Matrix.mulVec, dotProduct, ← e.sum_comp]
+    simp only [S, Matrix.submatrix_apply, hcol]
+  have h₁₁ : (S * T).toBlocks₁₁ = P := by
+    ext a b
+    dsimp only [Matrix.toBlocks₁₁, Matrix.of_apply]
+    rw [hSTcol]
+    dsimp only [M, P, e, Equiv.coe_fn_mk, Sum.elim_inl]
+    rw [blockCompanionPencil_mulVec_zero]
+    dsimp only [delta]
+    rw [Matrix.mulVec_single_one, Matrix.col_apply]
+  have h₂₁ : (S * T).toBlocks₂₁ = 0 := by
+    ext p b
+    rcases p with ⟨i, a⟩
+    dsimp only [Matrix.toBlocks₂₁, Matrix.of_apply, Matrix.zero_apply]
+    rw [hSTcol]
+    dsimp only [M, e, Equiv.coe_fn_mk, Sum.elim_inr]
+    rw [blockCompanionPencil_mulVec_succ, Fin.val_succ, Fin.val_castSucc, pow_succ]
+    ring
+  have h₂₂ : (S * T).toBlocks₂₂ = S.toBlocks₂₂ := by
+    conv_lhs => rw [← Matrix.fromBlocks_toBlocks S]
+    simp [T, Matrix.fromBlocks_multiply]
+  have hS : S.toBlocks₂₂.det = 1 := det_blockCompanionPencil_submatrix_succ D z
+  rw [← Matrix.det_submatrix_equiv_self e M, ← mul_one S.det, ← hT, ← Matrix.det_mul,
+    ← Matrix.fromBlocks_toBlocks (S * T), h₁₁, h₂₁, h₂₂, Matrix.det_fromBlocks_zero₂₁,
+    hS, mul_one]
 
 /-- **Gap 4.19.** Kernel vectors of the pencil are exactly lifted polynomial kernel vectors. -/
 theorem blockCompanionPencil_mulVec_eq_zero_iff {R : Type*} [CommRing R] {n : ℕ}

@@ -6,6 +6,7 @@ public import Mathlib.LinearAlgebra.Matrix.Circulant
 public import NASC.Support.LinearAlgebra
 
 import Mathlib.Analysis.Calculus.BumpFunction.InnerProduct
+import Mathlib.Analysis.Matrix.Spectrum
 import Mathlib.Analysis.Normed.Operator.BanachSteinhaus
 
 /-!
@@ -15,7 +16,10 @@ Discrete Laplacians and maximum principles, power stability, CFL and theta-metho
 and positivity-preserving stepping. Viscosity solutions and the Barles–Souganidis theorem for
 monotone schemes are in `NASC.ViscositySolutions`.
 The Lax equivalence proof uses Mathlib's Banach–Steinhaus theorem, and the CFL proof uses
-Mathlib's smooth bump functions.
+Mathlib's smooth bump functions. The periodic stability proof uses the discrete Fourier
+equivalence `ZMod.dft` and the Euclidean operator norm of diagonal matrices
+`Matrix.l2_opNorm_diagonal` from Mathlib. The heat stepping proof uses Mathlib's
+Hermitian spectral theorem and identifies its spectrum using the discrete sine modes.
 
 ## Main definitions
 
@@ -431,13 +435,95 @@ theorem stable_iff_convergent_of_consistent {E : Type*}
         linarith only [htri, h₁, h₂, h₃, hη', hc', hη.le, hc.le]
   · exact power_stable_of_strong_convergence C S ⟨B, hB⟩ hC
 
+/-- The matrix of the discrete Fourier transform intertwines a circulant matrix with
+the diagonal matrix of its Fourier symbol. -/
+theorem exists_unit_mul_circulant_eq_diagonal {n : ℕ} [NeZero n] :
+    ∃ F : (Matrix (ZMod n) (ZMod n) ℂ)ˣ,
+      ∀ v : ZMod n → ℂ, (F : Matrix _ _ _) * circulant v =
+        diagonal (ZMod.dft v) * (F : Matrix _ _ _) := by
+  let F : Matrix (ZMod n) (ZMod n) ℂ :=
+    of fun i j ↦ ZMod.stdAddChar (-(j * i))
+  have hmul (v : ZMod n → ℂ) : F *ᵥ v = ZMod.dft v := by
+    funext i
+    simp only [F, mulVec, dotProduct, of_apply, ZMod.dft_apply, smul_eq_mul]
+  have hunit : IsUnit F :=
+    mulVec_surjective_iff_isUnit.mp fun y ↦ ⟨(ZMod.dft (N := n)).symm y, by
+      rw [hmul, LinearEquiv.apply_symm_apply]⟩
+  obtain ⟨U, hU⟩ := hunit
+  refine ⟨U, fun v ↦ ?_⟩
+  rw [hU]
+  ext i j
+  rw [diagonal_mul]
+  simp only [Matrix.mul_apply, F, of_apply, circulant_apply, ZMod.dft_apply,
+    smul_eq_mul, Finset.sum_mul]
+  refine (Fintype.sum_equiv (Equiv.addRight j) _ _ (fun k ↦ ?_)).symm
+  rw [Equiv.coe_addRight, add_sub_cancel_right, add_mul, neg_add, AddChar.map_add_eq_mul]
+  ring
+
 /-- **Gap 16.6.** Periodic von Neumann stability for a two-level finite stencil
 with invertible implicit symbol. -/
 theorem vonNeumann_power_bounded_iff {n : ℕ} [NeZero n] (b c : ZMod n → ℂ)
     (hb : ∀ j, ZMod.dft b j ≠ 0) :
     (∃ R : ℝ, ∀ k : ℕ, ‖((Matrix.circulant b)⁻¹ * Matrix.circulant c) ^ k‖ ≤ R) ↔
       ∀ j, ‖ZMod.dft c j / ZMod.dft b j‖ ≤ 1 := by
-  sorry
+  obtain ⟨U, hU⟩ := exists_unit_mul_circulant_eq_diagonal (n := n)
+  let V : Matrix (ZMod n) (ZMod n) ℂ := U
+  let W : Matrix (ZMod n) (ZMod n) ℂ := ↑(U⁻¹)
+  let B := diagonal (ZMod.dft b)
+  let C := diagonal (ZMod.dft c)
+  let A := (circulant b)⁻¹ * circulant c
+  let symbol (j : ZMod n) := ZMod.dft c j / ZMod.dft b j
+  have hbU : V * circulant b = B * V := hU b
+  have hcU : V * circulant c = C * V := hU c
+  have hB : IsUnit B := isUnit_diagonal.mpr (Pi.isUnit_iff.mpr fun j ↦
+    isUnit_iff_ne_zero.mpr (hb j))
+  have hdB : IsUnit B.det := (Matrix.isUnit_iff_isUnit_det _).mp hB
+  have hb_eq : circulant b = W * (B * V) := by
+    rw [← hbU, ← mul_assoc, U.inv_mul, one_mul]
+  have hbu : IsUnit (circulant b) := hb_eq.symm ▸ (U⁻¹).isUnit.mul (hB.mul U.isUnit)
+  have hdb := (Matrix.isUnit_iff_isUnit_det _).mp hbu
+  have hi : V * (circulant b)⁻¹ = B⁻¹ * V := by
+    calc
+      _ = (B⁻¹ * B) * (V * (circulant b)⁻¹) := by
+        rw [Matrix.nonsing_inv_mul _ hdB, one_mul]
+      _ = B⁻¹ * ((B * V) * (circulant b)⁻¹) := by simp only [mul_assoc]
+      _ = _ := by rw [← hbU, mul_assoc V (circulant b),
+        Matrix.mul_nonsing_inv _ hdb, mul_one]
+  have hD : B⁻¹ * C = diagonal symbol := by
+    dsimp only [B, C]
+    rw [inv_diagonal, diagonal_mul_diagonal]
+    apply congrArg diagonal
+    funext j
+    have h₁ : IsUnit (ZMod.dft b) := Pi.isUnit_iff.mpr fun i ↦ isUnit_iff_ne_zero.mpr (hb i)
+    obtain ⟨w, hw⟩ := h₁
+    dsimp only [symbol]
+    rw [← hw, Ring.inverse_unit, div_eq_mul_inv, mul_comm _ (ZMod.dft c j)]
+    congr 1
+    exact (Units.val_inv_eq_inv_val (Units.map (Pi.evalMonoidHom (fun _ : ZMod n ↦ ℂ) j) w))
+  have ha : V * A = diagonal symbol * V := by
+    dsimp only [A]
+    rw [← mul_assoc, hi, mul_assoc, hcU, ← mul_assoc, hD]
+  have ha' : W * diagonal symbol = A * W := by
+    calc
+      _ = W * (diagonal symbol * V) * W := by
+        rw [mul_assoc, mul_assoc, U.mul_inv, mul_one]
+      _ = _ := by rw [← ha, ← mul_assoc, U.inv_mul, one_mul]
+  constructor
+  · intro h j
+    obtain ⟨R, hR⟩ := exists_norm_pow_le_of_unit_mul_eq_mul U ha h
+    by_contra! hj
+    obtain ⟨k, hk⟩ := pow_unbounded_of_one_lt R hj
+    specialize hR k
+    rw [diagonal_pow, l2_opNorm_diagonal] at hR
+    exact hk.not_ge ((norm_pow _ _).symm.trans_le
+      ((norm_le_pi_norm (symbol ^ k) j).trans hR))
+  · intro h
+    apply exists_norm_pow_le_of_unit_mul_eq_mul U⁻¹ ha'
+    refine ⟨1, fun k ↦ ?_⟩
+    rw [diagonal_pow, l2_opNorm_diagonal]
+    exact (pi_norm_le_iff_of_nonneg zero_le_one).mpr fun j ↦ by
+      rw [Pi.pow_apply, norm_pow]
+      exact pow_le_one₀ (norm_nonneg _) (h j)
 
 /-- **Gap 16.7.** Convergence for every smooth initial function forces the CFL
 condition on a family of three-point local steps. -/
@@ -501,6 +587,67 @@ theorem cfl_of_threePoint_convergence (S : ℕ → (ℤ → ℝ) → (ℤ → �
   have hb := hconv (fun _ ↦ 0) contDiff_const
   exact one_ne_zero (tendsto_nhds_unique ha hb)
 
+/-- The unitary diagonalization of the centered Dirichlet stencil has eigenvalues in
+`[-4, 0]`. The discrete sine eigenvalues exhaust the finite spectrum. -/
+private theorem eigenvalues_tridiagonalToeplitz_neg_two_one_mem_Icc {n : ℕ}
+    (hT : (tridiagonalToeplitz n (-2) 1).IsHermitian) (i : Fin n) :
+    Matrix.IsHermitian.eigenvalues (A := tridiagonalToeplitz n (-2) 1) hT i ∈ Icc (-4 : ℝ) 0 := by
+  let α (j : Fin n) : ℝ := Real.pi * (j.val + 1) / (n + 1)
+  let lam (j : Fin n) : ℝ := -2 + 2 * Real.cos (α j)
+  have hα (j : Fin n) : α j ∈ Icc (0 : ℝ) Real.pi := by
+    refine ⟨by dsimp only [α]; positivity, ?_⟩
+    apply (div_le_iff₀ (by positivity)).2
+    exact mul_le_mul_of_nonneg_left (by exact_mod_cast Nat.succ_le_succ j.isLt.le)
+      Real.pi_pos.le
+  have hα_inj : Function.Injective α := by
+    intro i j h
+    have he := (div_left_inj₀ (by positivity : (n : ℝ) + 1 ≠ 0)).mp h
+    have he' := mul_left_cancel₀ Real.pi_ne_zero he
+    apply Fin.ext
+    exact_mod_cast (add_right_cancel he' : (i.val : ℝ) = j.val)
+  have hlam_inj : Function.Injective lam := by
+    intro i j h
+    apply hα_inj
+    apply Real.strictAntiOn_cos.injOn (hα i) (hα j)
+    dsimp only [lam] at h
+    linarith only [h]
+  have hlam (j : Fin n) : lam j ∈ range hT.eigenvalues := by
+    rw [← hT.spectrum_real_eq_range_eigenvalues, ← Matrix.spectrum_toLpLin 2]
+    apply Module.End.HasEigenvalue.mem_spectrum
+    obtain ⟨hn, hv⟩ := tridiagonalToeplitz_mulVec_sine (-2) 1 j
+    let w : Fin n → ℝ := fun i ↦ Real.sin (α j * (i.val + 1))
+    refine Module.End.hasEigenvalue_of_hasEigenvector (x := WithLp.toLp 2 w) ⟨?_, ?_⟩
+    · rw [Module.End.mem_eigenspace_iff, Matrix.toLpLin_apply]
+      apply WithLp.ofLp_injective
+      simpa only [w, α, lam, mul_one, WithLp.ofLp_toLp, WithLp.ofLp_smul] using hv
+    · exact fun h ↦ hn (congrArg WithLp.ofLp h)
+  choose p hp using hlam
+  have hp_inj : Function.Injective p := by
+    intro j k h
+    exact hlam_inj ((hp j).symm.trans (h ▸ hp k))
+  obtain ⟨j, rfl⟩ := Finite.surjective_of_injective hp_inj i
+  rw [hp]
+  exact ⟨by dsimp only [lam]; linarith only [Real.neg_one_le_cos (α j)],
+    by dsimp only [lam]; linarith only [Real.cos_le_one (α j)]⟩
+
+/-- The scalar amplification factor lies in the unit interval in absolute value
+under the theta-method condition for the centered heat stencil. -/
+theorem abs_heatThetaFactor_le_one {θ μ s : ℝ} (hθ : θ ∈ Icc (0 : ℝ) 1) (hs : 0 ≤ s)
+    (hsμ : s ≤ 4 * μ) (hstep : 1 / 2 ≤ θ ∨ μ ≤ 1 / (2 - 4 * θ)) :
+    |(1 - (1 - θ) * s) / (1 + θ * s)| ≤ 1 := by
+  have hb : 0 < 1 + θ * s := by nlinarith only [mul_nonneg hθ.1 hs]
+  have hh : (1 - 2 * θ) * s ≤ 2 := by
+    by_cases ht : 1 / 2 ≤ θ
+    · have he : 1 - 2 * θ ≤ 0 := by linarith only [ht]
+      have le0 := mul_nonpos_of_nonpos_of_nonneg he hs
+      linarith only [le0]
+    · have he : 0 < 2 - 4 * θ := by linarith only [lt_of_not_ge ht]
+      have hμ := (le_div_iff₀ he).mp (hstep.resolve_left ht)
+      have hbound := mul_le_mul_of_nonneg_right hsμ he.le
+      nlinarith only [hbound, hμ]
+  rw [abs_div, abs_of_pos hb, div_le_one hb, abs_le]
+  constructor <;> nlinarith only [hh, hs]
+
 /-- **Gap 16.9.** Theta time stepping for the centered Dirichlet heat matrix
 is Euclidean contractive under its step-size criterion. -/
 theorem norm_heatThetaMatrix_pow_le_one {n : ℕ} {d h τ θ : ℝ}
@@ -509,7 +656,67 @@ theorem norm_heatThetaMatrix_pow_le_one {n : ℕ} {d h τ θ : ℝ}
     let A := (d / h ^ 2) • tridiagonalToeplitz n (-2) 1
     ‖(((1 : Matrix (Fin n) (Fin n) ℝ) - (θ * τ) • A)⁻¹ *
       (1 + ((1 - θ) * τ) • A)) ^ k‖ ≤ 1 := by
-  sorry
+  let T := tridiagonalToeplitz n (-2) 1
+  have hT : T.IsHermitian := by
+    rw [isHermitian_iff_isSymm]
+    exact symmTridiagonal_isSymm _ _ _
+  let φ := Unitary.conjStarAlgAut ℝ _ hT.eigenvectorUnitary
+  let a (j : Fin n) := (d / h ^ 2) * hT.eigenvalues j
+  let b (j : Fin n) := 1 - (θ * τ) * a j
+  let c (j : Fin n) := 1 + ((1 - θ) * τ) * a j
+  let q (j : Fin n) := c j / b j
+  let A := (d / h ^ 2) • T
+  have ha : A = φ (diagonal a) := by
+    change (d / h ^ 2) • T = _
+    -- Diagonalize the Dirichlet stencil using Mathlib's Hermitian spectral theorem.
+    rw [hT.spectral_theorem, ← map_smul, ← diagonal_smul]
+    rfl
+  have hb : 1 - (θ * τ) • A = φ (diagonal b) := by
+    rw [ha, ← map_smul, ← map_one φ, ← map_sub, ← diagonal_smul, ← diagonal_one,
+      ← diagonal_sub]
+    rfl
+  have hc : 1 + ((1 - θ) * τ) • A = φ (diagonal c) := by
+    rw [ha, ← map_smul, ← map_one φ, ← map_add, ← diagonal_smul, ← diagonal_one,
+      ← diagonal_add]
+    rfl
+  have hs (j : Fin n) : 0 ≤ -(τ * a j) ∧ -(τ * a j) ≤ 4 * (d * τ / h ^ 2) := by
+    obtain ⟨hl, hu⟩ := eigenvalues_tridiagonalToeplitz_neg_two_one_mem_Icc hT j
+    have hm : 0 ≤ τ * (d / h ^ 2) := by positivity
+    have h₁ := mul_le_mul_of_nonneg_left hl hm
+    have h₂ := mul_nonpos_of_nonneg_of_nonpos hm hu
+    dsimp only [a]
+    have he : d * τ / h ^ 2 = τ * (d / h ^ 2) := by rw [mul_comm d τ, mul_div_assoc]
+    rw [he]
+    constructor <;> nlinarith only [h₁, h₂]
+  have hbpos (j : Fin n) : 0 < b j := by
+    have hnon := mul_nonneg hθ.1 (hs j).1
+    dsimp only [b]
+    nlinarith only [hnon]
+  have hq (j : Fin n) : ‖q j‖ ≤ 1 := by
+    rw [Real.norm_eq_abs]
+    convert abs_heatThetaFactor_le_one hθ (hs j).1 (hs j).2 hstep using 2
+    dsimp only [q, b, c]
+    congr 1 <;> ring
+  have hbu : IsUnit (diagonal b) := isUnit_diagonal.mpr
+    (Pi.isUnit_iff.mpr fun j ↦ isUnit_iff_ne_zero.mpr (hbpos j).ne')
+  have hmul : diagonal b * diagonal q = diagonal c := by
+    rw [diagonal_mul_diagonal]
+    refine congrArg diagonal (funext fun j ↦ ?_)
+    change b j * (c j / b j) = c j
+    rw [mul_comm, div_mul_cancel₀ _ (hbpos j).ne']
+  have hdiv : (diagonal b)⁻¹ * diagonal c = diagonal q := by
+    rw [← hmul, ← mul_assoc, Matrix.nonsing_inv_mul _
+      ((Matrix.isUnit_iff_isUnit_det _).mp hbu), one_mul]
+  change ‖(((1 : Matrix (Fin n) (Fin n) ℝ) - (θ * τ) • A)⁻¹ *
+    (1 + ((1 - θ) * τ) • A)) ^ k‖ ≤ 1
+  rw [hb, hc, Matrix.nonsing_inv_eq_ringInverse, ← hbu.map_ringInverse φ,
+    ← Matrix.nonsing_inv_eq_ringInverse, ← map_mul, hdiv, ← map_pow]
+  rw [Unitary.conjStarAlgAut_apply, Matrix.star_eq_conjTranspose,
+    l2_opNorm_unitary_mul_mul_conjTranspose hT.eigenvectorUnitary.property,
+    diagonal_pow, l2_opNorm_diagonal]
+  exact (pi_norm_le_iff_of_nonneg zero_le_one).mpr fun j ↦ by
+    rw [Pi.pow_apply, norm_pow]
+    exact pow_le_one₀ (norm_nonneg _) (hq j)
 
 /-- Kreiss resolvent constant with infinite value at poles outside the disk. -/
 def kreissConstant {n : ℕ} (A : Matrix (Fin n) (Fin n) ℂ) : ℝ≥0∞ :=

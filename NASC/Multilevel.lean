@@ -5,13 +5,19 @@ public import Mathlib.Analysis.InnerProductSpace.Positive
 public import Mathlib.Analysis.InnerProductSpace.Projection.Basic
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 
+import Mathlib.Algebra.Polynomial.AlgebraMap
+import NASC.Support.LinearAlgebra
+
 /-!
 # Multilevel and Schwarz methods
 
 Two-grid smoothing, cycle estimates, optimal decompositions, successive correction,
 and spectral bounds for additive Schwarz and BDDC lifts. Subspace corrections use the
 orthogonal projections `Submodule.starProjection`, with the Hilbert inner product playing the
-role of the energy inner product.
+role of the energy inner product. Lions' lemma uses Mathlib's adjoint pairing and the
+finite-dimensional inverse of an injective endomorphism. The symmetric two-grid proof uses
+Mathlib's identity for the norm of an operator composed with its adjoint. The two-level
+identity uses Mathlib’s Rayleigh extremum and coercive invertibility theorems.
 
 ## Main definitions
 
@@ -37,6 +43,7 @@ noncomputable section
 namespace NASC
 
 open Set
+open scoped NNReal
 
 /-- **Gap 20.1.** The two-grid error operator `(1 - B A) S^ν` is bounded by the smoothing
 budget times the relative inverse approximation constant. It is an identity in any normed
@@ -59,16 +66,143 @@ section Hilbert
 
 variable {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℝ H]
 
+open scoped Polynomial in
+/-- The polynomial factorization used to bound the Richardson smoothing factor. -/
+private theorem richardson_polynomial_factorization (n : ℕ) :
+    (1 - (Polynomial.X : ℝ[X])) * (∑ i ∈ Finset.range n,
+      Polynomial.C ((i : ℝ) + 1) * Polynomial.X ^ i) * (1 - Polynomial.X) =
+      1 - Polynomial.C ((n : ℝ) + 1) * Polynomial.X ^ n +
+        Polynomial.C (n : ℝ) * Polynomial.X ^ (n + 1) := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Finset.sum_range_succ, mul_add, add_mul, ih]
+    simp only [Nat.cast_succ, map_add, map_one, pow_succ]
+    ring
+
+/-- Every natural power of a positive Hilbert-space operator is positive. -/
+theorem isPositive_pow [CompleteSpace H] (A : H →L[ℝ] H) (hA : A.IsPositive) (n : ℕ) :
+    (A ^ n).IsPositive := by
+  induction n using Nat.twoStepInduction with
+  | zero => simpa only [pow_zero] using ContinuousLinearMap.isPositive_one (𝕜 := ℝ) (E := H)
+  | one => simpa only [pow_one] using hA
+  | more n ih _ =>
+    have h := ih.adjoint_conj A
+    rw [← ContinuousLinearMap.star_eq_adjoint, hA.isSelfAdjoint.star_eq] at h
+    change (A * (A ^ n * A)).IsPositive at h
+    rwa [← pow_succ, ← pow_succ'] at h
+
+/-- The Richardson smoothing bound follows from the positive square factor of its polynomial. -/
+private theorem isPositive_richardson_difference [CompleteSpace H]
+    (S : H →L[ℝ] H) (hS : S.IsPositive) (n : ℕ) :
+    (((n : ℝ) ^ n / ((n + 1 : ℕ) : ℝ) ^ (n + 1)) • (1 : H →L[ℝ] H) -
+      S ^ n * (1 - S)).IsPositive := by
+  by_cases hn : n = 0
+  · subst n
+    simpa only [Nat.cast_zero, CharP.cast_eq_zero, zero_add, Nat.cast_one, pow_zero, pow_one,
+      div_one, one_smul, one_mul, sub_sub_cancel] using hS
+  let ρ : ℝ := (n : ℝ) / (n + 1)
+  let c : ℝ := ρ ^ n / (n + 1)
+  let Y := ρ⁻¹ • S
+  have hρ : 0 < ρ := div_pos (Nat.cast_pos.mpr (Nat.pos_of_ne_zero hn)) (by positivity)
+  have hc : 0 ≤ c := by dsimp only [c]; positivity
+  have hY : Y.IsPositive := hS.smul_of_nonneg (inv_nonneg.mpr hρ.le)
+  let T (k : ℕ) := ∑ i ∈ Finset.range k, ((i : ℝ) + 1) • Y ^ i
+  have hT (k : ℕ) : (T k).IsPositive := by
+    induction k with
+    | zero => simpa only [T, Finset.range_zero, Finset.sum_empty] using
+        ContinuousLinearMap.isPositive_zero (𝕜 := ℝ) (E := H)
+    | succ k hk =>
+      dsimp only [T]
+      rw [Finset.sum_range_succ]
+      exact hk.add ((isPositive_pow Y hY k).smul_of_nonneg (by positivity))
+  have hsym : star ((1 : H →L[ℝ] H) - Y) = 1 - Y := by
+    rw [star_sub, star_one, hY.isSelfAdjoint.star_eq]
+  have hf := congrArg (Polynomial.aeval Y) (richardson_polynomial_factorization n)
+  simp only [map_mul, map_sub, map_add, map_one, map_pow, map_sum, Polynomial.aeval_X,
+    Polynomial.aeval_C, Algebra.algebraMap_eq_smul_one, smul_mul_assoc, one_mul] at hf
+  have hpos := ((hT n).adjoint_conj (1 - Y)).smul_of_nonneg hc
+  rw [← ContinuousLinearMap.star_eq_adjoint, hsym] at hpos
+  change (c • ((1 - Y) * T n * (1 - Y))).IsPositive at hpos
+  have hf' : (1 - Y) * T n * (1 - Y) =
+      1 - ((n : ℝ) + 1) • Y ^ n + (n : ℝ) • Y ^ (n + 1) := by
+    simpa only [T, add_smul, one_smul, add_mul, smul_mul_assoc, one_mul] using hf
+  rw [hf'] at hpos
+  have hSe : S = ρ • Y := by rw [show Y = ρ⁻¹ • S from rfl, smul_smul,
+    mul_inv_cancel₀ hρ.ne', one_smul]
+  have hc_eq : (n : ℝ) ^ n / ((n + 1 : ℕ) : ℝ) ^ (n + 1) = c := by
+    dsimp only [c, ρ]
+    rw [Nat.cast_add, Nat.cast_one, div_pow, div_div, pow_succ]
+  have hc₁ : c * ((n : ℝ) + 1) = ρ ^ n :=
+    div_mul_cancel₀ _ (by positivity)
+  have hc₂ : c * (n : ℝ) = ρ ^ (n + 1) := by
+    dsimp only [c, ρ]
+    rw [pow_succ]
+    ring
+  have hSn (k : ℕ) : S ^ k = ρ ^ k • Y ^ k :=
+    (congrArg (· ^ k) hSe).trans (smul_pow ρ Y k)
+  rw [hc_eq, mul_sub, mul_one, ← pow_succ, hSn n, hSn (n + 1)]
+  rw [smul_add, smul_sub, smul_smul, smul_smul, hc₁, hc₂] at hpos
+  convert hpos using 1
+  abel
+
 /-- **Gap 20.3.** Symmetric smoothing bounds the two-grid energy norm by the
-Richardson smoothing constant. The Hilbert norm here is the energy norm. -/
+Richardson smoothing constant. The Hilbert norm here is the energy norm. The contraction
+hypothesis is the usual smoother assumption and the polynomial estimate only uses positivity. -/
 theorem norm_symmetricTwoGrid_le [CompleteSpace H]
     (S : H →L[ℝ] H) (V : Submodule ℝ H) [V.HasOrthogonalProjection]
-    (hS : S.IsPositive) (hS₁ : ‖S‖ ≤ 1) {C : ℝ} (hC : 0 ≤ C)
+    (hS : S.IsPositive) (_hS₁ : ‖S‖ ≤ 1) {C : ℝ} (hC : 0 ≤ C)
     (happrox : ∀ v, ‖v - V.starProjection v‖ ^ 2 ≤ C * inner ℝ ((1 - S) v) v)
     (m : ℕ) :
     ‖S ^ m * (1 - V.starProjection) * S ^ m‖ ≤
       C * ((2 * m : ℕ) : ℝ) ^ (2 * m) / ((2 * m + 1 : ℕ) : ℝ) ^ (2 * m + 1) := by
-  sorry
+  let c := ((2 * m : ℕ) : ℝ) ^ (2 * m) / ((2 * m + 1 : ℕ) : ℝ) ^ (2 * m + 1)
+  let Q := Vᗮ.starProjection * S ^ m
+  have hQstar : star Q * Q = S ^ m * (1 - V.starProjection) * S ^ m := by
+    have hP : IsSelfAdjoint Vᗮ.starProjection :=
+      ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mpr Vᗮ.starProjection_isSymmetric
+    have hidem : Vᗮ.starProjection * Vᗮ.starProjection = Vᗮ.starProjection :=
+      Vᗮ.isIdempotentElem_starProjection
+    dsimp only [Q]
+    rw [star_mul, star_pow, hS.isSelfAdjoint.star_eq, hP.star_eq,
+      mul_assoc (S ^ m), ← mul_assoc Vᗮ.starProjection, hidem,
+      Submodule.starProjection_orthogonal']
+    exact (mul_assoc ..).symm
+  have hU (v : H) :
+      inner ℝ ((1 - S) ((S ^ m) v)) ((S ^ m) v) ≤ c * ‖v‖ ^ 2 := by
+    have h := (isPositive_richardson_difference S hS (2 * m)).inner_nonneg_left v
+    have hM : S ^ m * (1 - S) * S ^ m = S ^ (2 * m) * (1 - S) := by
+      have hcomm : Commute S (1 - S) := (Commute.one_right S).sub_right (Commute.refl S)
+      rw [two_mul, mul_assoc, ← (hcomm.pow_left m).eq, ← mul_assoc, ← pow_add]
+    have hE : inner ℝ ((S ^ (2 * m) * (1 - S)) v) v =
+        inner ℝ ((1 - S) ((S ^ m) v)) ((S ^ m) v) := by
+      rw [← hM, mul_apply_eq_comp, mul_apply_eq_comp,
+        ← ContinuousLinearMap.adjoint_inner_right,
+        ← ContinuousLinearMap.star_eq_adjoint, (hS.isSelfAdjoint.pow m).star_eq]
+    change 0 ≤ inner ℝ ((c • (1 : H →L[ℝ] H) - S ^ (2 * m) * (1 - S)) v) v at h
+    rw [sub_apply, smul_apply,
+      one_apply_eq_self, inner_sub_left, real_inner_smul_left,
+      real_inner_self_eq_norm_sq, hE] at h
+    exact sub_nonneg.mp h
+  have hbound (v : H) : ‖Q v‖ ^ 2 ≤ (C * c) * ‖v‖ ^ 2 := by
+    have h := happrox ((S ^ m) v)
+    dsimp only [Q]
+    rw [mul_apply_eq_comp, Submodule.starProjection_orthogonal',
+      sub_apply, one_apply_eq_self]
+    exact h.trans (by rw [mul_assoc]; exact mul_le_mul_of_nonneg_left (hU v) hC)
+  have hc : 0 ≤ C * c := mul_nonneg hC (by dsimp only [c]; positivity)
+  have hn : ‖Q‖ ≤ Real.sqrt (C * c) := Q.opNorm_le_bound (Real.sqrt_nonneg _) fun v ↦ by
+    apply le_of_sq_le_sq _ (mul_nonneg (Real.sqrt_nonneg _) (norm_nonneg _))
+    rw [mul_pow, Real.sq_sqrt hc]
+    exact hbound v
+  rw [← hQstar]
+  calc
+    ‖star Q * Q‖ = ‖Q‖ ^ 2 := by
+      rw [pow_two]
+      exact Q.norm_adjoint_comp_self
+    _ ≤ (Real.sqrt (C * c)) ^ 2 := by gcongr
+    _ = C * c := Real.sq_sqrt hc
+    _ = _ := by dsimp only [c]; ring
 
 /-- The consecutive exact subspace corrections `(1 - P_{n-1}) ⋯ (1 - P_0)`, in increasing
 index order. -/
@@ -92,6 +226,112 @@ theorem norm_projectionSweep_sq_eq_xuZikatanov [FiniteDimensional ℝ H] {n : �
     ‖projectionSweep P‖ ^ 2 = 1 - (1 + c)⁻¹ := by
   sorry
 
+/-- The inverse quadratic energy minimized over a coarse space is the energy
+of the inverse compression on its orthogonal complement. -/
+theorem isLeast_inverse_energy_of_compression [CompleteSpace H]
+    (V : Submodule ℝ H) [V.HasOrthogonalProjection] [Vᗮ.HasOrthogonalProjection]
+    (R : H ≃L[ℝ] H) (hsym : ∀ x y : H, inner ℝ (R x) y = inner ℝ x (R y))
+    (hpos : ∀ x : H, 0 ≤ inner ℝ (R x) x)
+    (C : Vᗮ ≃L[ℝ] Vᗮ) (hC : ∀ x, C x = Vᗮ.orthogonalProjectionOnto (R x.val))
+    (v : H) :
+    IsLeast (range (fun w : V ↦ inner ℝ (R.symm (v - w.val)) (v - w.val)))
+      (inner ℝ (C.symm (Vᗮ.orthogonalProjectionOnto v)) (Vᗮ.orthogonalProjectionOnto v)) := by
+  let z := C.symm (Vᗮ.orthogonalProjectionOnto v)
+  let y := R z.val
+  have hyproj : Vᗮ.orthogonalProjectionOnto y = Vᗮ.orthogonalProjectionOnto v := by
+    rw [← hC z]
+    exact C.apply_symm_apply _
+  have hy : v - y ∈ V := by
+    rw [← V.orthogonal_orthogonal, ← Vᗮ.orthogonalProjectionOnto_eq_zero_iff,
+      map_sub, hyproj, sub_self]
+  have henergy : inner ℝ (R.symm y) y = inner ℝ z (Vᗮ.orthogonalProjectionOnto v) := by
+    dsimp only [y]
+    rw [R.symm_apply_apply, ← Vᗮ.inner_orthogonalProjectionOnto_eq_of_mem_left,
+      hyproj]
+  refine ⟨?_, ?_⟩
+  · have h : v - (v - y) = y := by abel
+    exact ⟨⟨v - y, hy⟩, by simpa only [h] using henergy⟩
+  rintro _ ⟨w, rfl⟩
+  let d := v - w.val - y
+  have hd : d ∈ V := by
+    have he : d = (v - y) - w.val := by dsimp only [d]; abel
+    rw [he]
+    exact V.sub_mem hy w.property
+  have horth : inner ℝ (R.symm y) d = 0 := by
+    dsimp only [y]
+    rw [R.symm_apply_apply]
+    exact (V.mem_orthogonal' _).mp z.property _ hd
+  have horth' : inner ℝ (R.symm d) y = 0 := by
+    have he := hsym (R.symm d) (R.symm y)
+    simpa only [R.apply_symm_apply, real_inner_comm (R.symm y) d, horth] using he.symm
+  have hn : 0 ≤ inner ℝ (R.symm d) d := by
+    simpa only [R.apply_symm_apply, real_inner_comm d (R.symm d)] using hpos (R.symm d)
+  have he : v - w.val = y + d := by dsimp only [d]; abel
+  dsimp only
+  rw [← henergy, he, map_add, inner_add_left, inner_add_right, inner_add_right,
+    horth, horth', add_zero, zero_add]
+  exact le_add_of_nonneg_right hn
+
+/-- The worst inverse coarse energy equals the reciprocal coercivity constant
+if the compression attains it on an eigenvector of unit norm. -/
+theorem isGreatest_inverse_coarseEnergy [CompleteSpace H]
+    (V : Submodule ℝ H) [V.HasOrthogonalProjection] [Vᗮ.HasOrthogonalProjection]
+    (R : H ≃L[ℝ] H) (hsym : ∀ x y : H, inner ℝ (R x) y = inner ℝ x (R y))
+    (hpos : ∀ x : H, 0 ≤ inner ℝ (R x) x)
+    (C : Vᗮ ≃L[ℝ] Vᗮ) (hC : ∀ w, C w = Vᗮ.orthogonalProjectionOnto (R w.val))
+    {c : ℝ} (hc : 0 < c) (hcoer : ∀ x, c * ‖x‖ ^ 2 ≤ inner ℝ (C x) x)
+    {z : Vᗮ} (hz : ‖z‖ = 1) (hCe : C z = c • z) :
+    IsGreatest {t : ℝ | ∃ x : H, ‖x‖ = 1 ∧ t =
+      sInf (range fun w : V ↦ inner ℝ (R.symm (x - w.val)) (x - w.val))} c⁻¹ := by
+  let W := Vᗮ
+  let Q := W.orthogonalProjectionOnto
+  have hmin (x : H) :
+      sInf (range (fun w : V ↦ inner ℝ (R.symm (x - w.val)) (x - w.val))) =
+        inner ℝ (C.symm (Q x)) (Q x) :=
+    (isLeast_inverse_energy_of_compression V R hsym hpos C hC x).csInf_eq
+  constructor
+  · refine ⟨z.val, hz, ?_⟩
+    rw [hmin, W.orthogonalProjectionOnto_mem_subspace_eq_self z]
+    have he : C.symm z = c⁻¹ • z := by
+      apply C.injective
+      rw [C.apply_symm_apply, map_smul, hCe, smul_smul, inv_mul_cancel₀ hc.ne', one_smul]
+    rw [he, real_inner_smul_left, real_inner_self_eq_norm_sq, hz, one_pow, mul_one]
+  · rintro _ ⟨x, hx, rfl⟩
+    rw [hmin]
+    have hQ : ‖Q x‖ ≤ 1 := hx ▸ W.norm_orthogonalProjectionOnto_apply_le x
+    calc
+      _ ≤ ‖C.symm (Q x)‖ * ‖Q x‖ :=
+        real_inner_le_norm _ _
+      _ ≤ (c⁻¹ * 1) * 1 := mul_le_mul
+        ((norm_symm_le_of_mul_sq_le_real_inner C hc hcoer (Q x)).trans
+        (mul_le_mul_of_nonneg_left hQ (inv_nonneg.mpr hc.le)))
+        hQ (norm_nonneg _) (by positivity)
+      _ = c⁻¹ := by rw [mul_one, mul_one]
+
+/-- The symmetrized smoother defect is symmetric and its quadratic form is
+the loss in squared norm under the smoother. -/
+theorem smoother_defect_properties [CompleteSpace H]
+    (S : H →L[ℝ] H) (hS : ‖S‖ < 1) (R : H ≃L[ℝ] H)
+    (hR : (R : H →L[ℝ] H) = 1 - S.adjoint * S) :
+    (∀ x y : H, inner ℝ (R x) y = inner ℝ x (R y)) ∧
+      (∀ x : H, inner ℝ (R x) x = ‖x‖ ^ 2 - ‖S x‖ ^ 2) ∧
+      (∀ x : H, 0 ≤ inner ℝ (R x) x) := by
+  have hRstar : IsSelfAdjoint (R : H →L[ℝ] H) := by
+    rw [hR, ← ContinuousLinearMap.star_eq_adjoint]
+    exact (IsSelfAdjoint.one _).sub (IsSelfAdjoint.star_mul_self S)
+  have hsym : ∀ x y : H, inner ℝ (R x) y = inner ℝ x (R y) :=
+    ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mp hRstar
+  have hform (x : H) : inner ℝ (R x) x = ‖x‖ ^ 2 - ‖S x‖ ^ 2 := by
+    have he : R x = x - S.adjoint (S x) := by
+      rw [← ContinuousLinearEquiv.coe_coe, hR, sub_apply, one_apply_eq_self, mul_apply_eq_comp]
+    rw [he, inner_sub_left, S.adjoint_inner_left, real_inner_self_eq_norm_sq,
+      real_inner_self_eq_norm_sq]
+  have hRpos (x : H) : 0 ≤ inner ℝ (R x) x := by
+    rw [hform, sub_nonneg]
+    exact pow_le_pow_left₀ (norm_nonneg _) ((S.le_opNorm x).trans
+      (mul_le_of_le_one_left (norm_nonneg _) hS.le)) 2
+  exact ⟨hsym, hform, hRpos⟩
+
 /-- **Gap 20.7.** The two-level convergence identity after transforming the energy
 operator to the identity. The inverse symmetrized smoother supplies the coarse norm. The
 coarse space must be proper: for `V = ⊤` the left side is `0`, while `K = 0` and the junk value
@@ -103,7 +343,53 @@ theorem norm_twoLevel_sq_eq_coarseOptimization [FiniteDimensional ℝ H] [Nontri
     let K := sSup {t : ℝ | ∃ v : H, ‖v‖ = 1 ∧ t =
       sInf (range (fun w : V ↦ inner ℝ (R.symm (v - w.val)) (v - w.val)))}
     ‖S * (1 - V.starProjection)‖ ^ 2 = 1 - K⁻¹ := by
-  sorry
+  let W := Vᗮ
+  let _ : Nontrivial W := Submodule.nontrivial_iff_ne_bot.mpr
+    (fun h ↦ hV (V.orthogonal_eq_bot_iff.mp h))
+  let Q := W.orthogonalProjectionOnto
+  let F := S.comp W.subtypeL
+  let T := Q.comp ((R : H →L[ℝ] H).comp W.subtypeL)
+  obtain ⟨hsym, hform, hRpos⟩ := smoother_defect_properties S hS R hR
+  have hTstar : IsSelfAdjoint T := by
+    apply ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mpr
+    intro x y
+    -- Expand the compression to rewrite the projection pairing.
+    change inner ℝ (Q (R x.val)) y = inner ℝ x (Q (R y.val))
+    rw [W.inner_orthogonalProjectionOnto_eq_of_mem_right,
+      W.inner_orthogonalProjectionOnto_eq_of_mem_left, hsym]
+  have hTform (x : W) : inner ℝ (T x) x = ‖x‖ ^ 2 - ‖F x‖ ^ 2 := by
+    simpa only [T, F, Q, ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply,
+      ContinuousLinearEquiv.coe_coe, W.inner_orthogonalProjectionOnto_eq_of_mem_right,
+      Submodule.norm_coe] using hform x.val
+  let c := 1 - ‖F‖ ^ 2
+  have hF : ‖F‖ ≤ ‖S‖ := F.opNorm_le_bound (norm_nonneg _) fun x ↦ S.le_opNorm x.val
+  have hc : 0 < c := by
+    dsimp only [c]
+    exact sub_pos.mpr (pow_lt_one₀ (norm_nonneg F) (hF.trans_lt hS) two_ne_zero)
+  have hcoer (x : W) : c * ‖x‖ ^ 2 ≤ inner ℝ (T x) x := by
+    rw [hTform]
+    have hn := pow_le_pow_left₀ (norm_nonneg _) (F.le_opNorm x) 2
+    rw [mul_pow] at hn
+    dsimp only [c]
+    nlinarith only [hn]
+  let cNN : ℝ≥0 := ⟨c, hc.le⟩
+  obtain ⟨t, ht⟩ := ContinuousLinearMap.isUnit_of_forall_le_norm_inner_map T
+    (show 0 < cNN from hc) (fun x ↦ by rw [mul_comm]; exact (hcoer x).trans (le_abs_self _))
+  let C := ContinuousLinearEquiv.unitsEquiv ℝ W t
+  have hC : (C : W →L[ℝ] W) = T := ht
+  obtain ⟨z, hz, hTe⟩ := exists_unit_eq_smul_of_inner_eq_norm_sq_sub T hTstar F hTform
+  have hCe : C z = c • z :=
+    (congrArg (fun A : W →L[ℝ] W ↦ A z) hC).trans hTe
+  have hcompression (w : W) : C w = Q (R w.val) :=
+    congrArg (fun A : W →L[ℝ] W ↦ A w) hC
+  have hCcoer (x : W) : c * ‖x‖ ^ 2 ≤ inner ℝ (C x) x := by
+    have he : C x = T x := congrArg (fun A : W →L[ℝ] W ↦ A x) hC
+    rw [he]
+    exact hcoer x
+  have hK := isGreatest_inverse_coarseEnergy V R hsym hRpos C hcompression hc hCcoer hz hCe
+  dsimp only
+  rw [hK.csSup_eq, inv_inv, ← V.starProjection_orthogonal', ContinuousLinearMap.mul_def,
+    norm_comp_starProjection_eq_norm_comp_subtypeL, sub_sub_cancel]
 
 /-- **Gap 20.8.** Stable decompositions and bounded overlap in the synthesis norm
 give both spectral bounds for additive Schwarz with exact local solves. -/
@@ -203,7 +489,72 @@ theorem exists_additiveInverse_isLeast_energy [FiniteDimensional ℝ H] {n : ℕ
       (∑ i, (I i).comp (((B i).symm : E i →L[ℝ] E i).comp (I i).adjoint)) ∧
       ∀ u : H, IsLeast {t : ℝ | ∃ v : ∀ i, E i, u = (∑ i, I i (v i)) ∧
         t = ∑ i, inner ℝ (B i (v i)) (v i)} (inner ℝ (P.symm u) u) := by
-  sorry
+  let A := ∑ i, (I i).comp (((B i).symm : E i →L[ℝ] E i).comp (I i).adjoint)
+  let w (x : H) (i : Fin n) := (B i).symm ((I i).adjoint x)
+  have hBnonneg (i : Fin n) (v : E i) : 0 ≤ inner ℝ (B i v) v := by
+    by_cases h : v = 0
+    · subst v
+      simp only [map_zero, inner_zero_left, le_refl]
+    · exact (hBpos i v h).le
+  have hAw (x : H) : A x = ∑ i, I i (w x i) := by
+    simp only [A, sum_apply, ContinuousLinearMap.comp_apply, w,
+      ContinuousLinearEquiv.coe_coe]
+  -- The local solutions pair with a test function through the adjoints of the injections.
+  have hw_inner (x : H) (i : Fin n) (v : E i) :
+      inner ℝ (B i (w x i)) v = inner ℝ x (I i v) := by
+    dsimp only [w]
+    rw [ContinuousLinearEquiv.apply_symm_apply, ContinuousLinearMap.adjoint_inner_left]
+  have hAzero (x : H) (hx : A x = 0) : x = 0 := by
+    have hsum : ∑ i, inner ℝ (B i (w x i)) (w x i) = 0 := by
+      simp_rw [hw_inner, ← inner_sum, ← hAw, hx, inner_zero_right]
+    have hwzero (i : Fin n) : (I i).adjoint x = 0 := by
+      have hwi : w x i = 0 := by
+        by_contra hn
+        have hp := hBpos i (w x i) hn
+        have he := Finset.single_le_sum (f := fun j ↦ inner ℝ (B j (w x j)) (w x j))
+          (fun j _ ↦ hBnonneg j (w x j)) (Finset.mem_univ i)
+        exact hp.not_ge (he.trans_eq hsum)
+      simpa only [w, ContinuousLinearEquiv.apply_symm_apply, map_zero] using
+        congrArg (B i) hwi
+    obtain ⟨v, hv⟩ := hs x
+    have hxx : inner ℝ x x = 0 := by
+      nth_rw 2 [hv]
+      simp only [inner_sum, ← ContinuousLinearMap.adjoint_inner_left, hwzero, inner_zero_left,
+        Finset.sum_const_zero]
+    exact (inner_self_eq_zero.mp hxx)
+  have hinj : Function.Injective A := by
+    intro x y hxy
+    exact sub_eq_zero.mp (hAzero (x - y) (by rw [map_sub, hxy, sub_self]))
+  let P := (LinearEquiv.ofInjectiveEndo A.toLinearMap hinj).toContinuousLinearEquiv
+  have hP : (P : H →L[ℝ] H) = A := by
+    ext x
+    rfl
+  refine ⟨P, hP, fun u ↦ ?_⟩
+  let x := P.symm u
+  have hu : ∑ i, I i (w x i) = u := by
+    rw [← hAw, ← hP, ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.apply_symm_apply]
+  have henergy : (∑ i, inner ℝ (B i (w x i)) (w x i)) = inner ℝ x u := by
+    simp_rw [hw_inner, ← inner_sum, hu]
+  refine ⟨⟨w x, hu.symm, henergy.symm⟩, ?_⟩
+  rintro _ ⟨v, hv, rfl⟩
+  let d (i : Fin n) := v i - w x i
+  have hvw (i : Fin n) : v i = w x i + d i := by
+    dsimp only [d]
+    abel
+  have hcross : (∑ i, inner ℝ (B i (w x i)) (d i)) = 0 := by
+    simp_rw [hw_inner, d, map_sub, ← inner_sum, Finset.sum_sub_distrib, ← hv, hu, sub_self,
+      inner_zero_right]
+  have hexpand (i : Fin n) : inner ℝ (B i (v i)) (v i) =
+      inner ℝ (B i (w x i)) (w x i) + 2 * inner ℝ (B i (w x i)) (d i) +
+        inner ℝ (B i (d i)) (d i) := by
+    have he := ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mp (hB i) (d i) (w x i)
+    rw [hvw, map_add, inner_add_left, inner_add_right, inner_add_right]
+    change inner ℝ (B i (d i)) (w x i) = inner ℝ (d i) (B i (w x i)) at he
+    rw [he, real_inner_comm (d i) (B i (w x i))]
+    ring
+  simp_rw [hexpand, Finset.sum_add_distrib, ← Finset.mul_sum, hcross, mul_zero, add_zero,
+    henergy]
+  exact le_add_of_nonneg_right (Finset.sum_nonneg fun i _ ↦ hBnonneg i (d i))
 
 end Hilbert
 

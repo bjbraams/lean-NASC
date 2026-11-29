@@ -1,43 +1,34 @@
 module
 
-public import NASC.FloatingPoint.Basic
+public import NASC.VerifiedComputation.IntervalArithmetic
 public import NASC.IterativeMethods
-public import Mathlib.Order.Interval.Basic
 public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
-public import Mathlib.Analysis.Calculus.ContDiff.Defs
 
+import Mathlib.Analysis.Calculus.Deriv.AffineMap
 import Mathlib.Analysis.Calculus.Deriv.MeanValue
 import Mathlib.Analysis.Calculus.MeanValue
 import Mathlib.MeasureTheory.Integral.IntervalIntegral.DistLEIntegral
+import Mathlib.MeasureTheory.Integral.IntervalIntegral.FundThmCalculus
 import Mathlib.Topology.MetricSpace.Contracting
 import NASC.Support.Analysis
+import TauCeti.AlgebraicTopology.Singular.BrouwerFixedPoint
+import TauCeti.MeasureTheory.Integral.DominatedConvergence
 
 /-!
-# Interval arithmetic and verified computation
+# Verified computation
 
-Endpoint arithmetic, inclusion over expression trees, outward rounding, the mean-value form,
-interval Newton and Krawczyk certificates, approximate-inverse error bounds, and Plum's
-Banach-space existence certificate. See section 7 of the gap catalogue.
-The interval Newton proof uses Mathlib's real mean value and intermediate value theorems.
-The Plum enclosure uses Mathlib's integrated derivative bound and contraction theorem.
+The mean-value enclosure, interval Newton and Krawczyk certificates, approximate-inverse error
+bounds, and Plum's Banach-space existence certificate. See section 7 of the gap catalogue.
 
-## Main definitions
-
-* `NASC.intervalCorners op X Y`: the four endpoint values of a binary operation.
-* `NASC.intervalBox X`, `NASC.intervalMatrix J`: boxes of vectors and of matrices.
-* `NASC.IntervalExpr ι`: expression trees with operations `NASC.IntervalExpr.BinOp`, with
-  their scalar evaluation `IntervalExpr.eval`, natural interval extension
-  `IntervalExpr.enclosure`, admissibility `IntervalExpr.Admissible` and variable occurrences
-  `IntervalExpr.variableOccurrences`.
+The scalar interval Newton proof uses Mathlib's mean value and intermediate value theorems.
+The box certificates use TauCeti's Brouwer fixed-point theorem and continuity theorem for
+parameter-dependent interval integrals, together with Mathlib's interval-integral fundamental
+theorem of calculus and Neumann series criterion. The affine enclosure uses Mathlib's
+operator row-sum norm and invariance of the spectrum under similarity. The Plum enclosure uses
+Mathlib's integrated derivative bound and contraction theorem.
 
 ## Main results
 
-* `NASC.image2_eq_Icc_intervalCorners`: exact ranges of the four interval operations.
-* `NASC.IntervalExpr.range_subset_enclosure`: the fundamental theorem of interval arithmetic,
-  with `IntervalExpr.image_eval_subset_enclosure` and
-  `IntervalExpr.enclosure_eq_image_eval_of_nodup`.
-* `NASC.IntervalExpr.exists_enclosure_width_le`: linear width of the natural extension.
-* `NASC.FloatingPointFormat.exists_least_outwardInterval`: outward rounding.
 * `NASC.meanValueEnclosure_excessWidth_le`: quadratic excess width of the mean-value form.
 * `NASC.zeros_subset_intervalNewton_and_existsUnique`: the scalar interval Newton theorem.
 * `NASC.zeros_subset_intervalNewtonBox_and_existsUnique`,
@@ -56,500 +47,6 @@ namespace NASC
 
 open Set Filter MeasureTheory
 open scoped Matrix Matrix.Norms.L2Operator Interval NNReal
-
-/-- The four possible evaluations of a binary operation on endpoint pairs. -/
-def intervalCorners (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ) : Finset ℝ :=
-  {op X.fst Y.fst, op X.fst Y.snd, op X.snd Y.fst, op X.snd Y.snd}
-
-/-- The defining formula for the corner values. -/
-theorem intervalCorners_def (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ) :
-    intervalCorners op X Y = {op X.fst Y.fst, op X.fst Y.snd, op X.snd Y.fst, op X.snd Y.snd} := by
-  unfold intervalCorners
-  rfl
-
-/-- For a continuous binary operation on a rectangle, the corner values determine the
-range if each coordinate section takes values between its two endpoint evaluations. -/
-theorem image2_eq_Icc_intervalCorners_of_mem_uIcc (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ)
-    (hc : ContinuousOn (fun p : ℝ × ℝ ↦ op p.1 p.2) ((X : Set ℝ) ×ˢ (Y : Set ℝ)))
-    (hleft : ∀ x ∈ X, ∀ y ∈ Y, op x y ∈ [[op X.fst y, op X.snd y]])
-    (hright : ∀ x ∈ X, ∀ y ∈ Y, op x y ∈ [[op x Y.fst, op x Y.snd]]) :
-    Set.image2 op (X : Set ℝ) (Y : Set ℝ) =
-      Icc (sInf (↑(intervalCorners op X Y) : Set ℝ))
-        (sSup (↑(intervalCorners op X Y) : Set ℝ)) := by
-  classical
-  let C := intervalCorners op X Y
-  let R := Set.image2 op (X : Set ℝ) (Y : Set ℝ)
-  have hx₁ : X.fst ∈ X := ⟨le_rfl, X.fst_le_snd⟩
-  have hx₂ : X.snd ∈ X := ⟨X.fst_le_snd, le_rfl⟩
-  have hy₁ : Y.fst ∈ Y := ⟨le_rfl, Y.fst_le_snd⟩
-  have hy₂ : Y.snd ∈ Y := ⟨Y.fst_le_snd, le_rfl⟩
-  have hmem (z : ℝ) : z ∈ C ↔ z = op X.fst Y.fst ∨ z = op X.fst Y.snd ∨
-      z = op X.snd Y.fst ∨ z = op X.snd Y.snd := by
-    simp only [C, intervalCorners, Finset.mem_insert, Finset.mem_singleton]
-  have hC : C.Nonempty := ⟨_, (hmem _).mpr (Or.inl rfl)⟩
-  have hCR : (C : Set ℝ) ⊆ R := by
-    intro z hz
-    rcases (hmem z).mp (Finset.mem_coe.mp hz) with rfl | rfl | rfl | rfl
-    · exact ⟨_, hx₁, _, hy₁, rfl⟩
-    · exact ⟨_, hx₁, _, hy₂, rfl⟩
-    · exact ⟨_, hx₂, _, hy₁, rfl⟩
-    · exact ⟨_, hx₂, _, hy₂, rfl⟩
-  have hpre : IsPreconnected R := by
-    dsimp only [R]
-    rw [← Set.image_prod]
-    exact (isPreconnected_Icc.prod isPreconnected_Icc).image _ hc
-  have hlo := C.isLeast_min' hC
-  have hhi := C.isGreatest_max' hC
-  rw [hlo.csInf_eq, hhi.csSup_eq]
-  refine Subset.antisymm ?_ (hpre.ordConnected.out (hCR hlo.1) (hCR hhi.1))
-  rintro z ⟨x, hx, y, hy, rfl⟩
-  have hcorner {z : ℝ} (hz : z ∈ C) : z ∈ Icc (C.min' hC) (C.max' hC) :=
-    ⟨hlo.2 (Finset.mem_coe.mpr hz), hhi.2 (Finset.mem_coe.mpr hz)⟩
-  refine uIcc_subset_Icc ?_ ?_ (hleft x hx y hy)
-  · apply uIcc_subset_Icc _ _ (hright _ hx₁ _ hy)
-    · exact hcorner ((hmem _).mpr (Or.inl rfl))
-    · exact hcorner ((hmem _).mpr (Or.inr (Or.inl rfl)))
-  · apply uIcc_subset_Icc _ _ (hright _ hx₂ _ hy)
-    · exact hcorner ((hmem _).mpr (Or.inr (Or.inr (Or.inl rfl))))
-    · exact hcorner ((hmem _).mpr (Or.inr (Or.inr (Or.inr rfl))))
-
-/-- **Gap 7.1.** Addition, subtraction, multiplication and admissible division have
-exact ranges given by the smallest and largest corner values. -/
-theorem image2_eq_Icc_intervalCorners (op : ℝ → ℝ → ℝ) (X Y : NonemptyInterval ℝ)
-    (hop : op = (· + ·) ∨ op = (· - ·) ∨ op = (· * ·) ∨ op = (· / ·) ∧ 0 ∉ Y) :
-    Set.image2 op (X : Set ℝ) (Y : Set ℝ) =
-      Icc (sInf (↑(intervalCorners op X Y) : Set ℝ))
-        (sSup (↑(intervalCorners op X Y) : Set ℝ)) := by
-  have hmul {a b t c : ℝ} (ht : t ∈ Icc a b) : t * c ∈ [[a * c, b * c]] := by
-    rcases le_total 0 c with hc | hc
-    · exact Icc_subset_uIcc ⟨mul_le_mul_of_nonneg_right ht.1 hc,
-        mul_le_mul_of_nonneg_right ht.2 hc⟩
-    · exact Icc_subset_uIcc' ⟨mul_le_mul_of_nonpos_right ht.2 hc,
-        mul_le_mul_of_nonpos_right ht.1 hc⟩
-  rcases hop with rfl | rfl | rfl | ⟨rfl, hY⟩
-  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
-      (continuous_fst.add continuous_snd).continuousOn ?_ ?_
-    · exact fun _ hx y _ ↦ Icc_subset_uIcc ⟨add_le_add_left hx.1 y, add_le_add_left hx.2 y⟩
-    · exact fun x _ _ hy ↦ Icc_subset_uIcc ⟨add_le_add_right hy.1 x, add_le_add_right hy.2 x⟩
-  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
-      (continuous_fst.sub continuous_snd).continuousOn ?_ ?_
-    · exact fun _ hx y _ ↦ Icc_subset_uIcc ⟨sub_le_sub_right hx.1 y, sub_le_sub_right hx.2 y⟩
-    · exact fun x _ _ hy ↦ Icc_subset_uIcc' ⟨sub_le_sub_left hy.2 x, sub_le_sub_left hy.1 x⟩
-  · refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
-      (continuous_fst.mul continuous_snd).continuousOn ?_ ?_
-    · exact fun _ hx _ _ ↦ hmul hx
-    · exact fun x _ y hy ↦ by simpa only [mul_comm x] using hmul (t := y) (c := x) hy
-  · have hnonzero {y : ℝ} (hy : y ∈ Y) : y ≠ 0 := fun h ↦ hY (h ▸ hy)
-    refine image2_eq_Icc_intervalCorners_of_mem_uIcc _ X Y
-      (continuous_fst.continuousOn.div continuous_snd.continuousOn
-        (fun _ hp ↦ hnonzero hp.2)) ?_ ?_
-    · exact fun _ hx _ _ ↦ by simpa only [div_eq_mul_inv] using hmul hx
-    · intro x _ y hy
-      have hInv : y⁻¹ ∈ Icc Y.snd⁻¹ Y.fst⁻¹ := by
-        rcases lt_or_ge Y.snd 0 with hn | hn
-        · have hy₀ := hy.2.trans_lt hn
-          exact ⟨(inv_le_inv_of_neg hn hy₀).mpr hy.2,
-            (inv_le_inv_of_neg hy₀ (Y.fst_le_snd.trans_lt hn)).mpr hy.1⟩
-        · have hl : 0 < Y.fst := lt_of_not_ge fun h ↦ hY ⟨h, hn⟩
-          have hy₀ := hl.trans_le hy.1
-          exact ⟨(inv_le_inv₀ (hy₀.trans_le hy.2) hy₀).mpr hy.2,
-            (inv_le_inv₀ hy₀ hl).mpr hy.1⟩
-      simpa only [div_eq_mul_inv, mul_comm x, uIcc_comm] using hmul (c := x) hInv
-
-/-- The product box of a family of real intervals. -/
-def intervalBox {ι : Type*} (X : ι → NonemptyInterval ℝ) : Set (ι → ℝ) :=
-  Set.univ.pi fun i ↦ (X i : Set ℝ)
-
-/-- Membership in a product box is coordinatewise membership. -/
-@[simp] theorem mem_intervalBox {ι : Type*} {X : ι → NonemptyInterval ℝ} {x : ι → ℝ} :
-    x ∈ intervalBox X ↔ ∀ i, x i ∈ X i := by
-  simp only [intervalBox, Set.mem_univ_pi, SetLike.mem_coe]
-
-/-- The lower corner of a box lies in the box. -/
-theorem fst_mem_intervalBox {ι : Type*} (X : ι → NonemptyInterval ℝ) :
-    (fun i ↦ (X i).fst) ∈ intervalBox X :=
-  mem_intervalBox.mpr fun i ↦ ⟨le_rfl, (X i).fst_le_snd⟩
-
-/-- A matrix box, expressing independent entrywise interval bounds. -/
-def intervalMatrix {m n : Type*} (J : m → n → NonemptyInterval ℝ) : Set (Matrix m n ℝ) :=
-  {A | ∀ i j, A i j ∈ J i j}
-
-/-- Membership in a matrix box is entrywise membership. -/
-@[simp] theorem mem_intervalMatrix {m n : Type*} {J : m → n → NonemptyInterval ℝ}
-    {A : Matrix m n ℝ} : A ∈ intervalMatrix J ↔ ∀ i j, A i j ∈ J i j := by
-  unfold intervalMatrix
-  exact Iff.rfl
-
-/-- The four binary operations of interval expressions. -/
-inductive IntervalExpr.BinOp
-  /-- Addition. -/
-  | add
-  /-- Subtraction. -/
-  | sub
-  /-- Multiplication. -/
-  | mul
-  /-- Division; its divisor enclosure must avoid zero. -/
-  | div
-
-/-- The real operation denoted by a binary operation symbol. -/
-def IntervalExpr.BinOp.eval : IntervalExpr.BinOp → ℝ → ℝ → ℝ
-  | .add => (· + ·)
-  | .sub => (· - ·)
-  | .mul => (· * ·)
-  | .div => (· / ·)
-
-/-- The operation `add` is addition. -/
-@[simp] theorem IntervalExpr.BinOp.eval_add (a b : ℝ) : BinOp.add.eval a b = a + b := by
-  unfold IntervalExpr.BinOp.eval
-  rfl
-
-/-- The operation `sub` is subtraction. -/
-@[simp] theorem IntervalExpr.BinOp.eval_sub (a b : ℝ) : BinOp.sub.eval a b = a - b := by
-  unfold IntervalExpr.BinOp.eval
-  rfl
-
-/-- The operation `mul` is multiplication. -/
-@[simp] theorem IntervalExpr.BinOp.eval_mul (a b : ℝ) : BinOp.mul.eval a b = a * b := by
-  unfold IntervalExpr.BinOp.eval
-  rfl
-
-/-- The operation `div` is division. -/
-@[simp] theorem IntervalExpr.BinOp.eval_div (a b : ℝ) : BinOp.div.eval a b = a / b := by
-  unfold IntervalExpr.BinOp.eval
-  rfl
-
-/-- An interval expression records the operation graph and the domain of each division
-and unary primitive. -/
-inductive IntervalExpr (ι : Type*)
-  /-- The variable with index `i`. -/
-  | var (i : ι)
-  /-- A real constant. -/
-  | const (x : ℝ)
-  /-- A binary operation applied to two subexpressions. -/
-  | bin (op : IntervalExpr.BinOp) (a b : IntervalExpr ι)
-  /-- A unary primitive `f`, with its domain, applied to a subexpression. -/
-  | unary (f : ℝ → ℝ) (domain : Set ℝ) (a : IntervalExpr ι)
-
-namespace IntervalExpr
-
-variable {ι : Type*}
-
-/-- Scalar evaluation. The admissibility predicate supplies the required domain
-checks when this total Lean function is used. -/
-def eval (x : ι → ℝ) : IntervalExpr ι → ℝ
-  | .var i => x i
-  | .const z => z
-  | .bin op a b => op.eval (a.eval x) (b.eval x)
-  | .unary f _ a => f (a.eval x)
-
-/-- A variable evaluates to its coordinate. -/
-@[simp] theorem eval_var (x : ι → ℝ) (i : ι) : (var i).eval x = x i := by
-  rw [eval]
-
-/-- A constant evaluates to itself. -/
-@[simp] theorem eval_const (x : ι → ℝ) (z : ℝ) : (const z : IntervalExpr ι).eval x = z := by
-  rw [eval]
-
-/-- A binary operation evaluates its operands. -/
-@[simp] theorem eval_bin (x : ι → ℝ) (op : BinOp) (a b : IntervalExpr ι) :
-    (bin op a b).eval x = op.eval (a.eval x) (b.eval x) := by
-  rw [eval]
-
-/-- A unary primitive is applied to the value of its operand. -/
-@[simp] theorem eval_unary (x : ι → ℝ) (f : ℝ → ℝ) (domain : Set ℝ) (a : IntervalExpr ι) :
-    (unary f domain a).eval x = f (a.eval x) := by
-  rw [eval]
-
-/-- Natural range extension. Each occurrence of a variable ranges independently.
-Admissibility ensures the exact intermediate sets are compact intervals. -/
-def enclosure (X : ι → NonemptyInterval ℝ) : IntervalExpr ι → Set ℝ
-  | .var i => X i
-  | .const z => {z}
-  | .bin op a b => image2 op.eval (a.enclosure X) (b.enclosure X)
-  | .unary f _ a => f '' a.enclosure X
-
-/-- The enclosure of a variable is its interval. -/
-@[simp] theorem enclosure_var (X : ι → NonemptyInterval ℝ) (i : ι) :
-    (var i).enclosure X = X i := by
-  rw [enclosure]
-
-/-- The enclosure of a constant is a singleton. -/
-@[simp] theorem enclosure_const (X : ι → NonemptyInterval ℝ) (z : ℝ) :
-    (const z : IntervalExpr ι).enclosure X = {z} := by
-  rw [enclosure]
-
-/-- The enclosure of a binary operation is the image of the operand enclosures. -/
-@[simp] theorem enclosure_bin (X : ι → NonemptyInterval ℝ) (op : BinOp) (a b : IntervalExpr ι) :
-    (bin op a b).enclosure X = image2 op.eval (a.enclosure X) (b.enclosure X) := by
-  rw [enclosure]
-
-/-- The enclosure of a unary primitive is the image of the operand enclosure. -/
-@[simp] theorem enclosure_unary (X : ι → NonemptyInterval ℝ) (f : ℝ → ℝ) (domain : Set ℝ)
-    (a : IntervalExpr ι) : (unary f domain a).enclosure X = f '' a.enclosure X := by
-  rw [enclosure]
-
-/-- Every division avoids zero and unary primitives are continuous on the enclosing domain. -/
-def Admissible (X : ι → NonemptyInterval ℝ) : IntervalExpr ι → Prop
-  | .var _ | .const _ => True
-  | .bin op a b => a.Admissible X ∧ b.Admissible X ∧ (op = .div → 0 ∉ b.enclosure X)
-  | .unary f domain a =>
-    a.Admissible X ∧ a.enclosure X ⊆ domain ∧ ContinuousOn f domain
-
-/-- Variables are admissible. -/
-@[simp] theorem admissible_var (X : ι → NonemptyInterval ℝ) (i : ι) : (var i).Admissible X :=
-  trivial
-
-/-- Constants are admissible. -/
-@[simp] theorem admissible_const (X : ι → NonemptyInterval ℝ) (z : ℝ) :
-    (const z : IntervalExpr ι).Admissible X :=
-  trivial
-
-/-- A binary operation is admissible when its operands are and a divisor avoids zero. -/
-@[simp] theorem admissible_bin (X : ι → NonemptyInterval ℝ) (op : BinOp) (a b : IntervalExpr ι) :
-    (bin op a b).Admissible X ↔
-      a.Admissible X ∧ b.Admissible X ∧ (op = .div → 0 ∉ b.enclosure X) := by
-  rw [Admissible]
-
-/-- A unary primitive is admissible when its operand is, the operand enclosure lies in the
-domain, and the primitive is continuous on the domain. -/
-@[simp] theorem admissible_unary (X : ι → NonemptyInterval ℝ) (f : ℝ → ℝ) (domain : Set ℝ)
-    (a : IntervalExpr ι) :
-    (unary f domain a).Admissible X ↔
-      a.Admissible X ∧ a.enclosure X ⊆ domain ∧ ContinuousOn f domain := by
-  rw [Admissible]
-
-/-- Occurrences of variables, with multiplicity. -/
-def variableOccurrences : IntervalExpr ι → List ι
-  | .var i => [i]
-  | .const _ => []
-  | .bin _ a b => a.variableOccurrences ++ b.variableOccurrences
-  | .unary _ _ a => a.variableOccurrences
-
-/-- A variable occurs once. -/
-@[simp] theorem variableOccurrences_var (i : ι) : (var i).variableOccurrences = [i] := by
-  rw [variableOccurrences]
-
-/-- A constant has no variable occurrences. -/
-@[simp] theorem variableOccurrences_const (z : ℝ) :
-    (const z : IntervalExpr ι).variableOccurrences = [] := by
-  rw [variableOccurrences]
-
-/-- The occurrences of a binary operation are those of its operands. -/
-@[simp] theorem variableOccurrences_bin (op : BinOp) (a b : IntervalExpr ι) :
-    (bin op a b).variableOccurrences = a.variableOccurrences ++ b.variableOccurrences := by
-  rw [variableOccurrences]
-
-/-- The occurrences of a unary primitive are those of its operand. -/
-@[simp] theorem variableOccurrences_unary (f : ℝ → ℝ) (domain : Set ℝ) (a : IntervalExpr ι) :
-    (unary f domain a).variableOccurrences = a.variableOccurrences := by
-  rw [variableOccurrences]
-
-/-- Evaluation of a point in the box belongs to the natural enclosure. -/
-theorem eval_mem_enclosure (e : IntervalExpr ι) {X : ι → NonemptyInterval ℝ} {x : ι → ℝ}
-    (hx : x ∈ intervalBox X) : e.eval x ∈ e.enclosure X := by
-  induction e with
-  | var i => exact mem_intervalBox.mp hx i
-  | const t => exact Set.mem_singleton t
-  | bin op a b ha hb => exact ⟨a.eval x, ha, b.eval x, hb, rfl⟩
-  | unary f domain a ha => exact ⟨a.eval x, ha, rfl⟩
-
-/-- A smaller box preserves admissibility and shrinks the associated enclosure. -/
-theorem admissible_enclosure_mono (e : IntervalExpr ι) {X Y : ι → NonemptyInterval ℝ}
-    (h : e.Admissible X) (hYX : ∀ i, Y i ≤ X i) :
-    e.Admissible Y ∧ e.enclosure Y ⊆ e.enclosure X := by
-  induction e with
-  | var i => exact ⟨trivial, NonemptyInterval.coe_subset_coe.mpr (hYX i)⟩
-  | const t => exact ⟨trivial, Subset.rfl⟩
-  | bin op a b ha hb =>
-    have ha' := ha h.1
-    have hb' := hb h.2.1
-    exact ⟨⟨ha'.1, hb'.1, fun hop hy ↦ h.2.2 hop (hb'.2 hy)⟩, image2_subset ha'.2 hb'.2⟩
-  | unary f domain a ha =>
-    have ha' := ha h.1
-    exact ⟨⟨ha'.1, ha'.2.trans h.2.1, h.2.2⟩, image_mono ha'.2⟩
-
-/-- Evaluation depends only on the entries of the variables occurring in the expression. -/
-theorem eval_eq_of_eqOn_occurrences (e : IntervalExpr ι) {x y : ι → ℝ}
-    (h : ∀ i ∈ e.variableOccurrences, x i = y i) : e.eval x = e.eval y := by
-  induction e with
-  | var i => exact h i List.mem_cons_self
-  | const t => rfl
-  | bin op a b ha hb =>
-    exact congrArg₂ op.eval
-      (ha fun i hi ↦ h i (List.mem_append_left _ hi))
-      (hb fun i hi ↦ h i (List.mem_append_right _ hi))
-  | unary f domain a ha => exact congrArg f (ha h)
-
-/-- Independent subexpressions can realize any pair from their respective enclosures together. -/
-theorem image2_enclosure_subset_range {a b : IntervalExpr ι} {X : ι → NonemptyInterval ℝ}
-    (op : ℝ → ℝ → ℝ) (hd : a.variableOccurrences.Disjoint b.variableOccurrences)
-    (ha : a.enclosure X ⊆ a.eval '' intervalBox X)
-    (hb : b.enclosure X ⊆ b.eval '' intervalBox X) :
-    image2 op (a.enclosure X) (b.enclosure X) ⊆
-      (fun x ↦ op (a.eval x) (b.eval x)) '' intervalBox X := by
-  classical
-  rintro t ⟨r, hr, s, hs, rfl⟩
-  obtain ⟨x, hx, rfl⟩ := ha hr
-  obtain ⟨y, hy, rfl⟩ := hb hs
-  let z := fun i ↦ if i ∈ a.variableOccurrences then x i else y i
-  have hz : z ∈ intervalBox X := by
-    refine mem_intervalBox.mpr fun i ↦ ?_
-    by_cases hi : i ∈ a.variableOccurrences
-    · simpa only [z, ite_eq_left hi] using mem_intervalBox.mp hx i
-    · simpa only [z, ite_eq_right hi] using mem_intervalBox.mp hy i
-  have haz : a.eval z = a.eval x :=
-    a.eval_eq_of_eqOn_occurrences fun i hi ↦ ite_eq_left hi
-  have hbz : b.eval z = b.eval y :=
-    b.eval_eq_of_eqOn_occurrences fun i hi ↦ ite_eq_right fun ha' ↦ List.disjoint_left.mp hd ha' hi
-  exact ⟨z, hz, congrArg₂ op haz hbz⟩
-
-/-- An enclosure of an expression is attained on the box when each variable occurs at most once. -/
-theorem enclosure_subset_range_of_nodup (e : IntervalExpr ι) {X : ι → NonemptyInterval ℝ}
-    (h : e.variableOccurrences.Nodup) :
-    e.enclosure X ⊆ e.eval '' intervalBox X := by
-  classical
-  induction e with
-  | var i =>
-    intro t ht
-    refine ⟨Function.update (fun j ↦ (X j).fst) i t, mem_intervalBox.mpr fun j ↦ ?_,
-      Function.update_self ..⟩
-    by_cases hj : j = i
-    · subst j
-      rw [Function.update_self, ← SetLike.mem_coe]
-      simpa only [enclosure] using ht
-    · rw [Function.update_of_ne hj]
-      exact ⟨le_rfl, (X j).fst_le_snd⟩
-  | const t =>
-    rintro s (rfl : s = t)
-    exact ⟨fun i ↦ (X i).fst, fst_mem_intervalBox X, rfl⟩
-  | bin op a b ha hb =>
-    have hs := List.nodup_append'.mp h
-    exact image2_enclosure_subset_range op.eval hs.2.2 (ha hs.1) (hb hs.2.1)
-  | unary f domain a ha =>
-    rintro s ⟨t, ht, rfl⟩
-    obtain ⟨x, hx, rfl⟩ := ha h ht
-    exact ⟨x, hx, rfl⟩
-
-/-- The natural interval extension encloses the range of an expression on the box. -/
-theorem image_eval_subset_enclosure (e : IntervalExpr ι) (X : ι → NonemptyInterval ℝ) :
-    e.eval '' intervalBox X ⊆ e.enclosure X := by
-  rintro y ⟨x, hx, rfl⟩
-  exact e.eval_mem_enclosure hx
-
-/-- The natural interval extension is exact for an expression with no repeated variable. -/
-theorem enclosure_eq_image_eval_of_nodup (e : IntervalExpr ι) (X : ι → NonemptyInterval ℝ)
-    (h : e.variableOccurrences.Nodup) : e.enclosure X = e.eval '' intervalBox X :=
-  (e.enclosure_subset_range_of_nodup h).antisymm (e.image_eval_subset_enclosure X)
-
-/-- **Gap 7.3.** The natural interval extension encloses the range, is inclusion isotone,
-and is exact for expressions with no repeated variable. -/
-theorem range_subset_enclosure (e : IntervalExpr ι) {X : ι → NonemptyInterval ℝ}
-    (h : e.Admissible X) :
-    e.eval '' intervalBox X ⊆ e.enclosure X ∧
-      (∀ Y : ι → NonemptyInterval ℝ, (∀ i, Y i ≤ X i) →
-        e.Admissible Y ∧ e.enclosure Y ⊆ e.enclosure X) ∧
-      (e.variableOccurrences.Nodup → e.enclosure X = e.eval '' intervalBox X) :=
-  ⟨e.image_eval_subset_enclosure X, fun _ hYX ↦ e.admissible_enclosure_mono h hYX,
-    e.enclosure_eq_image_eval_of_nodup X⟩
-
-/-- Each unary primitive is Lipschitz on the enclosure of its argument. This predicate
-contains no domain tests; those are supplied by `IntervalExpr.Admissible`. -/
-def LipschitzOnEnclosures (X : ι → NonemptyInterval ℝ) : IntervalExpr ι → Prop
-  | .var _ | .const _ => True
-  | .bin _ a b => a.LipschitzOnEnclosures X ∧ b.LipschitzOnEnclosures X
-  | .unary f _ a =>
-    a.LipschitzOnEnclosures X ∧ ∃ L, LipschitzOnWith L f (a.enclosure X)
-
-/-- Variables satisfy the Lipschitz condition. -/
-@[simp] theorem lipschitzOnEnclosures_var (X : ι → NonemptyInterval ℝ) (i : ι) :
-    (var i).LipschitzOnEnclosures X :=
-  trivial
-
-/-- Constants satisfy the Lipschitz condition. -/
-@[simp] theorem lipschitzOnEnclosures_const (X : ι → NonemptyInterval ℝ) (z : ℝ) :
-    (const z : IntervalExpr ι).LipschitzOnEnclosures X :=
-  trivial
-
-/-- A binary operation satisfies the Lipschitz condition when its operands do. -/
-@[simp] theorem lipschitzOnEnclosures_bin (X : ι → NonemptyInterval ℝ) (op : BinOp)
-    (a b : IntervalExpr ι) :
-    (bin op a b).LipschitzOnEnclosures X ↔
-      a.LipschitzOnEnclosures X ∧ b.LipschitzOnEnclosures X := by
-  rw [LipschitzOnEnclosures]
-
-/-- A unary primitive satisfies the Lipschitz condition when its operand does and the
-primitive is Lipschitz on the operand enclosure. -/
-@[simp] theorem lipschitzOnEnclosures_unary (X : ι → NonemptyInterval ℝ) (f : ℝ → ℝ)
-    (domain : Set ℝ) (a : IntervalExpr ι) :
-    (unary f domain a).LipschitzOnEnclosures X ↔
-      a.LipschitzOnEnclosures X ∧ ∃ L, LipschitzOnWith L f (a.enclosure X) := by
-  rw [LipschitzOnEnclosures]
-
-/-- **Gap 7.7.** The enclosure width is at most linear in the largest input width
-inside an admissible reference box. -/
-theorem exists_enclosure_width_le [Fintype ι]
-    (e : IntervalExpr ι) (X : ι → NonemptyInterval ℝ)
-    (h : e.Admissible X) (hLip : e.LipschitzOnEnclosures X) :
-    ∃ C ≥ (0 : ℝ), ∀ (Y : ι → NonemptyInterval ℝ), (∀ i, Y i ≤ X i) →
-      sSup (e.enclosure Y) - sInf (e.enclosure Y) ≤ C * ‖fun i ↦ (Y i).snd - (Y i).fst‖ := by
-  sorry
-
-end IntervalExpr
-
-/-- **Gap 7.5.** Rounding the endpoints outwards gives the least containing interval
-with representable endpoints. The input is within the finite representable range. -/
-theorem FloatingPointFormat.exists_least_outwardInterval (F : FloatingPointFormat)
-    (X : NonemptyInterval ℝ) (down up : ℝ → EReal)
-    (hd : F.IsRounding .down down) (hu : F.IsRounding .up up)
-    (hX : -F.maxFinite ≤ X.fst ∧ X.snd ≤ F.maxFinite) :
-    ∃ Y : NonemptyInterval ℝ, (Y.fst : EReal) = down X.fst ∧ (Y.snd : EReal) = up X.snd ∧
-      IsLeast {Z : NonemptyInterval ℝ | X ≤ Z ∧ Z.fst ∈ F.numbers ∧ Z.snd ∈ F.numbers} Y := by
-  have hdown := (F.isRounding_down_iff.mp hd) X.fst
-  have hup := (F.isRounding_up_iff.mp hu) X.snd
-  have hmem {x : ℝ} (hx : x ∈ F.numbers) : (x : EReal) ∈ F.extendedNumbers :=
-    F.mem_extendedNumbers_iff.mpr (Or.inl ⟨x, hx, rfl⟩)
-  have hlo : ((-F.maxFinite : ℝ) : EReal) ≤ down X.fst :=
-    hdown.2 ⟨hmem (F.neg_mem_numbers_iff.mpr F.isGreatest_maxFinite.1),
-      EReal.coe_le_coe_iff.mpr hX.1⟩
-  have hhi : up X.snd ≤ (F.maxFinite : EReal) :=
-    hup.2 ⟨hmem F.isGreatest_maxFinite.1, EReal.coe_le_coe_iff.mpr hX.2⟩
-  obtain ⟨l, hl, hld⟩ : ∃ l ∈ F.numbers, (l : EReal) = down X.fst := by
-    rcases F.mem_extendedNumbers_iff.mp hdown.1.1 with h | h | h
-    · exact h
-    · exact ((EReal.bot_lt_coe _).not_ge (h ▸ hlo)).elim
-    · exact ((EReal.coe_lt_top _).not_ge (h ▸ hdown.1.2)).elim
-  obtain ⟨r, hr, hru⟩ : ∃ r ∈ F.numbers, (r : EReal) = up X.snd := by
-    rcases F.mem_extendedNumbers_iff.mp hup.1.1 with h | h | h
-    · exact h
-    · exact ((EReal.bot_lt_coe _).not_ge (h ▸ hup.1.2)).elim
-    · exact ((EReal.coe_lt_top _).not_ge (h ▸ hhi)).elim
-  have hlX : l ≤ X.fst := EReal.coe_le_coe_iff.mp (hld ▸ hdown.1.2)
-  have hXr : X.snd ≤ r := EReal.coe_le_coe_iff.mp (hru ▸ hup.1.2)
-  let Y : NonemptyInterval ℝ := ⟨(l, r), hlX.trans (X.fst_le_snd.trans hXr)⟩
-  refine ⟨Y, hld, hru, ⟨⟨⟨hlX, hXr⟩, hl, hr⟩, ?_⟩⟩
-  rintro Z ⟨hXZ, hZl, hZr⟩
-  constructor
-  · rw [← EReal.coe_le_coe_iff, hld]
-    exact hdown.2 ⟨hmem hZl, EReal.coe_le_coe_iff.mpr hXZ.1⟩
-  · rw [← EReal.coe_le_coe_iff, hru]
-    exact hup.2 ⟨hmem hZr, EReal.coe_le_coe_iff.mpr hXZ.2⟩
-
-/-- **Gap 7.7.** The excess width of the mean-value enclosure is quadratic
-when each derivative interval has width linear in the box diameter. The function is `C¹`
-near the box. -/
-theorem meanValueEnclosure_excessWidth_le {ι : Type*} [Fintype ι] [DecidableEq ι]
-    (f : (ι → ℝ) → ℝ) (X D : ι → NonemptyInterval ℝ)
-    (hf : ∀ x ∈ intervalBox X, ContDiffAt ℝ 1 f x) {L : ℝ} (hL : 0 ≤ L)
-    (hD : ∀ x ∈ intervalBox X, ∀ i, fderiv ℝ f x (Pi.single i 1) ∈ D i)
-    (hwidth : ∀ i, (D i).snd - (D i).fst ≤ L * ‖fun j ↦ (X j).snd - (X j).fst‖) :
-    let m := fun i ↦ ((X i).fst + (X i).snd) / 2
-    let F := {y : ℝ | ∃ (a x : ι → ℝ), (∀ i, a i ∈ D i) ∧ x ∈ intervalBox X ∧
-      y = f m + ∑ i, a i * (x i - m i)}
-    let R := f '' intervalBox X
-    R ⊆ F ∧
-      (sSup F - sInf F) - (sSup R - sInf R) ≤
-        2 * Fintype.card ι * L * ‖fun i ↦ (X i).snd - (X i).fst‖ ^ 2 := by
-  sorry
 
 /-- A secant slope between two points in an interval belongs to any interval enclosing
 all derivatives. For a repeated point one may take any member of the derivative interval. -/
@@ -635,6 +132,216 @@ theorem zeros_subset_intervalNewton_and_existsUnique {f : ℝ → ℝ} (X D : No
   exact ⟨z, ⟨hzX, hzf⟩, fun y hy ↦
     injOn_of_forall_hasDerivWithinAt X D hD hderiv hy.1 hzX (hy.2.trans hzf.symm)⟩
 
+/-- The matrix of the derivative averaged along the segment from `x` to `y`. -/
+def averagedJacobian {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq ι]
+    (f : (ι → ℝ) → (κ → ℝ)) (x y : ι → ℝ) : Matrix κ ι ℝ :=
+  ((∫ t in (0 : ℝ)..1, fderiv ℝ f (AffineMap.lineMap x y t)) :
+    (ι → ℝ) →L[ℝ] (κ → ℝ)).toLinearMap.toMatrix'
+
+/-- The averaged Jacobian is the coordinate matrix of the integrated derivative. -/
+theorem averagedJacobian_def {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq ι]
+    (f : (ι → ℝ) → (κ → ℝ)) (x y : ι → ℝ) :
+    averagedJacobian f x y =
+      ((∫ t in (0 : ℝ)..1, fderiv ℝ f (AffineMap.lineMap x y t)) :
+        (ι → ℝ) →L[ℝ] (κ → ℝ)).toLinearMap.toMatrix' := by
+  unfold averagedJacobian
+  rfl
+
+/-- Multiplication by the averaged Jacobian integrates the derivative applied to a fixed vector. -/
+theorem averagedJacobian_mulVec {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq ι]
+    (f : (ι → ℝ) → (κ → ℝ)) (x y v : ι → ℝ)
+    (hint : IntervalIntegrable (fun t ↦ fderiv ℝ f (AffineMap.lineMap x y t)) volume 0 1) :
+    averagedJacobian f x y *ᵥ v = ∫ t in (0 : ℝ)..1, fderiv ℝ f (AffineMap.lineMap x y t) v := by
+  rw [averagedJacobian, ← Matrix.toLin'_apply, Matrix.toLin'_toMatrix']
+  exact ContinuousLinearMap.intervalIntegral_apply hint v
+
+/-- The averaged Jacobian varies continuously in the second endpoint on a convex set
+where the derivative is continuous. -/
+theorem continuousOn_averagedJacobian {ι : Type*} [Fintype ι] [DecidableEq ι]
+    {f : (ι → ℝ) → (ι → ℝ)} {s : Set (ι → ℝ)} (hs : Convex ℝ s)
+    (hf : ContinuousOn (fderiv ℝ f) s) {x : ι → ℝ} (hx : x ∈ s) :
+    ContinuousOn (averagedJacobian f x) s := by
+  have hline : Continuous (fun z : (ι → ℝ) × ℝ ↦ AffineMap.lineMap x z.1 z.2) := by
+    simp only [AffineMap.lineMap_apply_module]
+    fun_prop
+  have hmaps : MapsTo (fun z : (ι → ℝ) × ℝ ↦ AffineMap.lineMap x z.1 z.2)
+      (s ×ˢ uIcc (0 : ℝ) 1) s :=
+    fun z hz ↦ hs.lineMap_mem hx hz.1 (by simpa only [uIcc_of_le zero_le_one] using hz.2)
+  -- Use continuity of parameter-dependent interval integrals on the product.
+  have hcont : ContinuousOn (fun y ↦ ∫ t in (0 : ℝ)..1, fderiv ℝ f (AffineMap.lineMap x y t)) s :=
+    TauCeti.continuousOn_parametric_intervalIntegral_of_continuousOn
+      (hf.comp hline.continuousOn hmaps)
+  rw [continuousOn_iff_continuous_domRestrict]
+  apply continuous_matrix
+  intro i j
+  let a : ι → ℝ := Pi.single j 1
+  have hc := (continuous_apply i).comp (ContinuousLinearMap.apply ℝ (ι → ℝ) a).continuous
+  have hrestrict := continuousOn_iff_continuous_domRestrict.mp hcont
+  simpa only [Function.comp_def, Set.domRestrict, averagedJacobian, a, LinearMap.toMatrix'_apply,
+    ContinuousLinearMap.coe_coe, ContinuousLinearMap.apply_apply] using hc.comp hrestrict
+
+/-- An interval enclosure of the derivative matrices also encloses every segment-average
+Jacobian. The average gives the exact difference of the endpoint values. -/
+theorem averagedJacobian_mem_and_mulVec_sub {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq ι]
+    {f : (ι → ℝ) → (κ → ℝ)} {s : Set (ι → ℝ)} (hs : Convex ℝ s)
+    (hf : ∀ x ∈ s, ContDiffAt ℝ 1 f x) (J : κ → ι → NonemptyInterval ℝ)
+    (hJ : ∀ x ∈ s, ∃ A ∈ intervalMatrix J, ∀ v, fderiv ℝ f x v = A *ᵥ v)
+    {x y : ι → ℝ} (hx : x ∈ s) (hy : y ∈ s) :
+    averagedJacobian f x y ∈ intervalMatrix J ∧
+      averagedJacobian f x y *ᵥ (y - x) = f y - f x := by
+  let L : ℝ →ᵃ[ℝ] (ι → ℝ) := AffineMap.lineMap x y
+  let D (t : ℝ) := fderiv ℝ f (L t)
+  have hmem (t : ℝ) (ht : t ∈ Icc 0 1) : L t ∈ s := hs.lineMap_mem hx hy ht
+  have hf' : ContinuousOn (fderiv ℝ f) s :=
+    fun z hz ↦ ((hf z hz).continuousAt_fderiv one_ne_zero).continuousWithinAt
+  have hc : ContinuousOn D (Icc 0 1) :=
+    hf'.comp (AffineMap.lineMap_continuous (p := x) (q := y)).continuousOn hmem
+  have hint : IntervalIntegrable D volume 0 1 := hc.intervalIntegrable_of_Icc zero_le_one
+  constructor
+  · refine mem_intervalMatrix.mpr fun i j ↦ ?_
+    let a : ι → ℝ := Pi.single j 1
+    let E := ContinuousLinearMap.proj (R := ℝ) (φ := fun _ : κ ↦ ℝ) i
+    have hc' : ContinuousOn (fun t ↦ D t a) (Icc 0 1) :=
+      (ContinuousLinearMap.apply ℝ (κ → ℝ) a).continuous.comp_continuousOn hc
+    have hi : IntervalIntegrable (fun t ↦ D t a i) volume 0 1 :=
+      ((continuous_apply i).comp_continuousOn hc').intervalIntegrable_of_Icc zero_le_one
+    have hcoeff (t : ℝ) (ht : t ∈ Icc 0 1) : D t a i ∈ J i j := by
+      obtain ⟨A, hA, hEq⟩ := hJ (L t) (hmem t ht)
+      have hentry : D t a i = A i j := by
+        change fderiv ℝ f (L t) a i = A i j
+        rw [hEq]
+        simp [a, Matrix.mulVec_single]
+      rw [hentry]
+      exact mem_intervalMatrix.mp hA i j
+    have hav : averagedJacobian f x y i j = ∫ t in (0 : ℝ)..1, D t a i := by
+      rw [averagedJacobian, LinearMap.toMatrix'_apply]
+      dsimp only [ContinuousLinearMap.coe_coe]
+      rw [ContinuousLinearMap.intervalIntegral_apply hint]
+      exact (E.intervalIntegral_comp_comm (hc'.intervalIntegrable_of_Icc zero_le_one)).symm
+    rw [hav]
+    have h₁ := intervalIntegral.integral_mono_on zero_le_one intervalIntegrable_const hi
+      (fun t ht ↦ (hcoeff t ht).1)
+    have h₂ := intervalIntegral.integral_mono_on zero_le_one hi intervalIntegrable_const
+      (fun t ht ↦ (hcoeff t ht).2)
+    exact ⟨by simpa only [intervalIntegral.integral_const, sub_zero, one_smul] using h₁,
+      by simpa only [intervalIntegral.integral_const, sub_zero, one_smul] using h₂⟩
+  · rw [averagedJacobian_mulVec f x y (y - x) hint]
+    have hd (t : ℝ) (ht : t ∈ uIcc 0 1) :
+        HasDerivAt (f ∘ L) (D t (y - x)) t :=
+      (hf (L t) (hmem t (by simpa only [uIcc_of_le zero_le_one] using ht))).differentiableAt
+        one_ne_zero |>.hasFDerivAt.comp_hasDerivAt t AffineMap.hasDerivAt_lineMap
+    have hcont := (ContinuousLinearMap.apply ℝ (κ → ℝ) (y - x)).continuous.comp_continuousOn hc
+    have hi := hcont.intervalIntegrable_of_Icc (μ := volume) zero_le_one
+    simpa only [D, L, Function.comp_apply, AffineMap.lineMap_apply_one,
+      AffineMap.lineMap_apply_zero] using intervalIntegral.integral_eq_sub_of_hasDerivAt hd hi
+
+/-- **Gap 7.7.** The excess width of the mean-value enclosure is quadratic
+when each derivative interval has width linear in the box diameter. The function is `C¹`
+near the box. -/
+theorem meanValueEnclosure_excessWidth_le {ι : Type*} [Fintype ι] [DecidableEq ι]
+    (f : (ι → ℝ) → ℝ) (X D : ι → NonemptyInterval ℝ)
+    (hf : ∀ x ∈ intervalBox X, ContDiffAt ℝ 1 f x) {L : ℝ} (hL : 0 ≤ L)
+    (hD : ∀ x ∈ intervalBox X, ∀ i, fderiv ℝ f x (Pi.single i 1) ∈ D i)
+    (hwidth : ∀ i, (D i).snd - (D i).fst ≤ L * ‖fun j ↦ (X j).snd - (X j).fst‖) :
+    let m := fun i ↦ ((X i).fst + (X i).snd) / 2
+    let F := {y : ℝ | ∃ (a x : ι → ℝ), (∀ i, a i ∈ D i) ∧ x ∈ intervalBox X ∧
+      y = f m + ∑ i, a i * (x i - m i)}
+    let R := f '' intervalBox X
+    R ⊆ F ∧
+      (sSup F - sInf F) - (sSup R - sInf R) ≤
+        2 * Fintype.card ι * L * ‖fun i ↦ (X i).snd - (X i).fst‖ ^ 2 := by
+  dsimp only
+  let m (i : ι) := ((X i).fst + (X i).snd) / 2
+  let F := {y : ℝ | ∃ (a x : ι → ℝ), (∀ i, a i ∈ D i) ∧ x ∈ intervalBox X ∧
+    y = f m + ∑ i, a i * (x i - m i)}
+  let S := f '' intervalBox X
+  let w := ‖fun i ↦ (X i).snd - (X i).fst‖
+  let ε := (Fintype.card ι : ℝ) * L * w ^ 2
+  change S ⊆ F ∧ (sSup F - sInf F) - (sSup S - sInf S) ≤
+    2 * (Fintype.card ι : ℝ) * L * w ^ 2
+  rw [show 2 * (Fintype.card ι : ℝ) * L * w ^ 2 = 2 * ε by dsimp only [ε]; ring]
+  have hm : m ∈ intervalBox X := mem_intervalBox.mpr fun i ↦ by
+    have hi := (X i).fst_le_snd
+    exact ⟨by dsimp only [m]; linarith only [hi], by dsimp only [m]; linarith only [hi]⟩
+  let g (x : ι → ℝ) (_ : Unit) := f x
+  have hg (x : ι → ℝ) (hx : x ∈ intervalBox X) : ContDiffAt ℝ 1 g x :=
+    contDiffAt_pi.mpr fun _ ↦ hf x hx
+  have hJ (x : ι → ℝ) (hx : x ∈ intervalBox X) :
+      ∃ A ∈ intervalMatrix (fun (_ : Unit) ↦ D), ∀ v, fderiv ℝ g x v = A *ᵥ v := by
+    let a (i : ι) : ι → ℝ := Pi.single i 1
+    let A : Matrix Unit ι ℝ := Matrix.of fun _ i ↦ fderiv ℝ f x (a i)
+    refine ⟨A, mem_intervalMatrix.mpr (fun _ i ↦ hD x hx i), fun v ↦ ?_⟩
+    have hv : (∑ i, v i • a i) = v := by
+      simpa only [a, ← Pi.single_smul', smul_eq_mul, mul_one] using
+        (Finset.univ_sum_single v : ∑ i, Pi.single i (v i) = v)
+    funext u
+    have hd := fderiv_pi (φ := fun _ : Unit ↦ f)
+      (fun _ ↦ (hf x hx).differentiableAt one_ne_zero)
+    change (fderiv ℝ (fun x (_ : Unit) ↦ f x) x) v u = _
+    rw [hd, ContinuousLinearMap.pi_apply]
+    calc
+      fderiv ℝ f x v = ∑ i, v i * fderiv ℝ f x (a i) := by
+        conv_lhs => rw [← hv]
+        simp only [map_sum, map_smul, smul_eq_mul]
+      _ = (A *ᵥ v) u := by
+        simp only [Matrix.mulVec, dotProduct, A, Matrix.of_apply, mul_comm]
+  have hsec (x : ι → ℝ) (hx : x ∈ intervalBox X) :
+      ∃ a : ι → ℝ, (∀ i, a i ∈ D i) ∧ f x = f m + ∑ i, a i * (x i - m i) := by
+    obtain ⟨hA, hEq⟩ := averagedJacobian_mem_and_mulVec_sub
+      (convex_intervalBox X) hg (fun (_ : Unit) ↦ D) hJ hm hx
+    let A := averagedJacobian g m x
+    refine ⟨A (), mem_intervalMatrix.mp hA (), ?_⟩
+    have he : (∑ i, A () i * (x i - m i)) = f x - f m := congrFun hEq ()
+    linarith only [he]
+  have hSF : S ⊆ F := by
+    rintro _ ⟨x, hx, rfl⟩
+    obtain ⟨a, ha, he⟩ := hsec x hx
+    exact ⟨a, x, ha, hx, he⟩
+  refine ⟨hSF, ?_⟩
+  have hdist {I : NonemptyInterval ℝ} {x y : ℝ} (hx : x ∈ I) (hy : y ∈ I) :
+      |x - y| ≤ I.snd - I.fst := by
+    rw [abs_le]
+    constructor
+    · linarith only [hx.1, hy.2]
+    · linarith only [hx.2, hy.1]
+  have hnear (y : ℝ) (hy : y ∈ F) : ∃ z ∈ S, dist y z ≤ ε := by
+    obtain ⟨a, x, ha, hx, rfl⟩ := hy
+    obtain ⟨b, hb, he⟩ := hsec x hx
+    refine ⟨f x, ⟨x, hx, rfl⟩, ?_⟩
+    have hdiff : dist (f m + ∑ i, a i * (x i - m i)) (f x) =
+        |∑ i, (a i - b i) * (x i - m i)| := by
+      rw [Real.dist_eq, he, add_sub_add_left_eq_sub, ← Finset.sum_sub_distrib]
+      simp only [sub_mul]
+    rw [hdiff]
+    refine (Finset.abs_sum_le_sum_abs ..).trans ?_
+    calc
+      ∑ i, |(a i - b i) * (x i - m i)| ≤ ∑ _i : ι, (L * w) * w := by
+        apply Finset.sum_le_sum
+        intro i _
+        have h₁ : |a i - b i| ≤ L * w := (hdist (ha i) (hb i)).trans (hwidth i)
+        have h₂ : |x i - m i| ≤ w := by
+          refine (hdist (mem_intervalBox.mp hx i) (mem_intervalBox.mp hm i)).trans ?_
+          exact (le_abs_self _).trans (norm_le_pi_norm (fun j ↦ (X j).snd - (X j).fst) i)
+        rw [abs_mul]
+        exact mul_le_mul h₁ h₂ (abs_nonneg _) (mul_nonneg hL (norm_nonneg _))
+      _ = ε := by rw [Finset.sum_const, nsmul_eq_mul, Finset.card_univ]; dsimp only [ε]; ring
+  have hbS : Bornology.IsBounded S := ((isCompact_intervalBox X).image_of_continuousOn
+    (fun x hx ↦ (hf x hx).continuousAt.continuousWithinAt)).isBounded
+  have hdiam {y z : ℝ} (hy : y ∈ F) (hz : z ∈ F) :
+      dist y z ≤ Metric.diam S + 2 * ε := by
+    obtain ⟨a, ha, hd₁⟩ := hnear y hy
+    obtain ⟨b, hb, hd₂⟩ := hnear z hz
+    have hab := Metric.dist_le_diam_of_mem hbS ha hb
+    have htri := dist_triangle4 y a b z
+    rw [dist_comm b z] at htri
+    linarith only [hd₁, hd₂, hab, htri]
+  have hmS : f m ∈ S := ⟨m, hm, rfl⟩
+  have hbF : Bornology.IsBounded F := Metric.isBounded_closedBall.subset
+    (fun y hy ↦ Metric.mem_closedBall.mpr (hdiam hy (hSF hmS)))
+  rw [← Real.diam_eq hbF, ← Real.diam_eq hbS]
+  apply sub_le_iff_le_add'.mpr
+  exact Metric.diam_le_of_forall_dist_le_of_nonempty ⟨f m, hSF hmS⟩ fun y hy z hz ↦ hdiam hy hz
+
 /-- **Gap 7.9.** The interval Newton operator in finite dimensions gives a unique
 root when the image is contained in the initial box. The map is `C¹` near the box. -/
 theorem zeros_subset_intervalNewtonBox_and_existsUnique {ι : Type*} [Fintype ι] [DecidableEq ι]
@@ -646,8 +353,135 @@ theorem zeros_subset_intervalNewtonBox_and_existsUnique {ι : Type*} [Fintype ι
     let N := (fun A : Matrix ι ι ℝ ↦ x₀ - A⁻¹ *ᵥ f x₀) '' intervalMatrix J
     {x ∈ intervalBox X | f x = 0} ⊆ N ∧
       (N ⊆ intervalBox X → ∃! x, x ∈ intervalBox X ∧ f x = 0) := by
-  sorry
+  have hav {x y : ι → ℝ} (hx : x ∈ intervalBox X) (hy : y ∈ intervalBox X) :=
+    averagedJacobian_mem_and_mulVec_sub (convex_intervalBox X) hf J hJ hx hy
+  have hinv {A : Matrix ι ι ℝ} (hA : A ∈ intervalMatrix J) (v : ι → ℝ) :
+      A⁻¹ *ᵥ (A *ᵥ v) = v := by
+    rw [Matrix.mulVec_mulVec, Matrix.nonsing_inv_mul _ (isUnit_iff_ne_zero.mpr (hnon _ hA)),
+      Matrix.one_mulVec]
+  have hinj : InjOn f (intervalBox X) := by
+    intro x hx y hy he
+    obtain ⟨hA, hh⟩ := hav hx hy
+    have hh' := congrArg (fun v ↦ (averagedJacobian f x y)⁻¹ *ᵥ v) hh
+    rw [hinv hA, he, sub_self, Matrix.mulVec_zero] at hh'
+    exact (sub_eq_zero.mp hh').symm
+  refine ⟨?_, fun hN ↦ ?_⟩
+  · rintro y ⟨hy, hfy⟩
+    obtain ⟨hA, he⟩ := hav hx hy
+    refine ⟨averagedJacobian f x₀ y, hA, ?_⟩
+    have he' := congrArg (fun v ↦ (averagedJacobian f x₀ y)⁻¹ *ᵥ v) he
+    rw [hinv hA, hfy, zero_sub, Matrix.mulVec_neg] at he'
+    change x₀ - (averagedJacobian f x₀ y)⁻¹ *ᵥ f x₀ = y
+    calc
+      _ = x₀ + (y - x₀) := by rw [he', sub_eq_add_neg]
+      _ = y := by abel
+  let M (x : ι → ℝ) := averagedJacobian f x₀ x
+  let G (x : ι → ℝ) := x₀ - (M x)⁻¹ *ᵥ f x₀
+  have hM : ContinuousOn M (intervalBox X) :=
+    continuousOn_averagedJacobian (convex_intervalBox X)
+      (fun x hx ↦ ((hf x hx).continuousAt_fderiv one_ne_zero).continuousWithinAt) hx
+  have hcInv : ContinuousOn (fun x ↦ (M x)⁻¹) (intervalBox X) := by
+    intro x hx'
+    have hunit : IsUnit (M x) := (Matrix.isUnit_iff_isUnit_det _).mpr
+      (isUnit_iff_ne_zero.mpr (hnon _ (hav hx hx').1))
+    obtain ⟨u, hu⟩ := hunit
+    simp only [Matrix.nonsing_inv_eq_ringInverse]
+    exact (hu ▸ NormedRing.inverse_continuousAt u).comp_continuousWithinAt (hM x hx')
+  have hmv : Continuous fun A : Matrix ι ι ℝ ↦ A *ᵥ f x₀ :=
+    continuous_id.matrix_mulVec continuous_const
+  have hG : ContinuousOn G (intervalBox X) :=
+    continuousOn_const.sub (hmv.comp_continuousOn hcInv)
+  -- Apply Brouwer's theorem to the interval Newton map determined by the segment average.
+  obtain ⟨y, hy, hfix⟩ := TauCeti.brouwerFixedPoint_compactConvex_continuousOn
+    (isCompact_intervalBox X) (convex_intervalBox X) ⟨x₀, hx⟩ hG
+    (fun y hy ↦ hN ⟨M y, (hav hx hy).1, rfl⟩)
+  have he : M y *ᵥ (y - x₀) = f y - f x₀ := (hav hx hy).2
+  have he' : y - x₀ = -((M y)⁻¹ *ᵥ f x₀) := by
+    have hfix' : x₀ - (M y)⁻¹ *ᵥ f x₀ = y := hfix.eq
+    calc
+      y - x₀ = (x₀ - (M y)⁻¹ *ᵥ f x₀) - x₀ := congrArg (· - x₀) hfix'.symm
+      _ = _ := by abel
+  rw [he', Matrix.mulVec_neg, Matrix.mulVec_mulVec, Matrix.mul_nonsing_inv _
+    (isUnit_iff_ne_zero.mpr (hnon _ (hav hx hy).1)), Matrix.one_mulVec] at he
+  have hyzero : f y = 0 := by
+    have hh : f y - f x₀ = (0 : ι → ℝ) - f x₀ := he.symm.trans (zero_sub (f x₀)).symm
+    exact (sub_left_inj).mp hh
+  exact ⟨y, ⟨hy, hyzero⟩, fun z hz ↦ hinj hz.1 hy (hz.2.trans hyzero.symm)⟩
 
+open scoped Matrix.Norms.Operator in
+/-- If the weighted absolute row sums are strictly less than the weights, scaling the
+coordinates by the weights gives an operator norm strictly less than one. -/
+theorem exists_weighted_conjugate_lt_one {ι 𝕜 : Type*} [Fintype ι] [DecidableEq ι]
+    [RCLike 𝕜] (A : Matrix ι ι 𝕜) (w : ι → ℝ) (hw : ∀ i, 0 < w i)
+    (h : ∀ i, ∑ j, ‖A i j‖ * w j < w i) :
+    letI : NormedRing (Matrix ι ι 𝕜) := Matrix.linftyOpNormedRing
+    ∃ D : (Matrix ι ι 𝕜)ˣ, ‖(↑(D⁻¹) : Matrix ι ι 𝕜) * A * (D : Matrix ι ι 𝕜)‖₊ < 1 := by
+  let _ : NormedRing (Matrix ι ι 𝕜) := Matrix.linftyOpNormedRing
+  let d (i : ι) : 𝕜 := w i
+  have hd (i : ι) : d i ≠ 0 := RCLike.ofReal_ne_zero.mpr (hw i).ne'
+  let D : (Matrix ι ι 𝕜)ˣ :=
+    ⟨Matrix.diagonal d, Matrix.diagonal (fun i ↦ (d i)⁻¹),
+      by rw [Matrix.diagonal_mul_diagonal, ← Matrix.diagonal_one]
+         exact congrArg Matrix.diagonal (funext fun i ↦ mul_inv_cancel₀ (hd i)),
+      by rw [Matrix.diagonal_mul_diagonal, ← Matrix.diagonal_one]
+         exact congrArg Matrix.diagonal (funext fun i ↦ inv_mul_cancel₀ (hd i))⟩
+  let B := (↑(D⁻¹) : Matrix ι ι 𝕜) * A * (D : Matrix ι ι 𝕜)
+  have hb (i j : ι) : B i j = (d i)⁻¹ * A i j * d j := by
+    dsimp only [B, D]
+    -- Unfold the chosen inverse rather than computing the matrix inverse by determinants.
+    change (Matrix.diagonal (fun i ↦ (d i)⁻¹) * A * Matrix.diagonal d) i j = _
+    rw [Matrix.mul_diagonal, Matrix.diagonal_mul]
+  have hn : ‖B‖₊ < (1 : ℝ≥0) := by
+    rw [Matrix.linfty_opNNNorm_def]
+    refine (Finset.sup_lt_iff (by simp : (⊥ : ℝ≥0) < 1)).2 fun i _ ↦ ?_
+    apply NNReal.coe_lt_coe.mp
+    simp only [NNReal.coe_sum, coe_nnNorm, NNReal.coe_one, hb, norm_mul, norm_inv, d,
+      RCLike.norm_ofReal, abs_of_pos (hw _), mul_assoc, ← Finset.mul_sum]
+    exact (inv_mul_lt_iff₀ (hw i)).2 (by simpa only [mul_one] using h i)
+  exact ⟨D, hn⟩
+
+/-- The side lengths of a box mapped strictly inside itself by an affine map give
+positive weights that strictly bound the weighted absolute row sums of its linear part. -/
+theorem exists_weighted_row_sum_lt_of_affine_image_subset_interior
+    {ι : Type*} [Fintype ι] (A : Matrix ι ι ℝ) (X : ι → NonemptyInterval ℝ) (b : ι → ℝ)
+    (h : (fun x ↦ b + A *ᵥ x) '' intervalBox X ⊆ interior (intervalBox X)) :
+    ∃ w : ι → ℝ, (∀ i, 0 < w i) ∧ ∀ i, ∑ j, ‖A i j‖ * w j < w i := by
+  have hin (x : ι → ℝ) (hx : x ∈ intervalBox X) (i : ι) :
+      (b + A *ᵥ x) i ∈ Ioo (X i).fst (X i).snd := by
+    have hz := h ⟨x, hx, rfl⟩
+    simp only [intervalBox_def, interior_pi_set finite_univ, mem_univ_pi,
+      NonemptyInterval.coe_def, interior_Icc] at hz
+    exact hz i
+  let w (i : ι) := (X i).snd - (X i).fst
+  have hw (i : ι) : 0 < w i := by
+    obtain ⟨hl, hr⟩ := hin _ (fst_mem_intervalBox X) i
+    exact sub_pos.mpr (hl.trans hr)
+  refine ⟨w, hw, fun i ↦ ?_⟩
+  let u (j : ι) := if 0 ≤ A i j then (X j).snd else (X j).fst
+  let l (j : ι) := if 0 ≤ A i j then (X j).fst else (X j).snd
+  have hu : u ∈ intervalBox X := mem_intervalBox.mpr fun j ↦ by
+    by_cases hj : 0 ≤ A i j
+    · dsimp only [u]; rw [ite_eq_left hj]; exact ⟨(X j).fst_le_snd, le_rfl⟩
+    · dsimp only [u]; rw [ite_eq_right hj]; exact ⟨le_rfl, (X j).fst_le_snd⟩
+  have hl : l ∈ intervalBox X := mem_intervalBox.mpr fun j ↦ by
+    by_cases hj : 0 ≤ A i j
+    · dsimp only [l]; rw [ite_eq_left hj]; exact ⟨le_rfl, (X j).fst_le_snd⟩
+    · dsimp only [l]; rw [ite_eq_right hj]; exact ⟨(X j).fst_le_snd, le_rfl⟩
+  have hwidth : (b + A *ᵥ u) i - (b + A *ᵥ l) i < w i := by
+    dsimp only [w]
+    exact sub_lt_sub (hin u hu i).2 (hin l hl i).1
+  have he : (b + A *ᵥ u) i - (b + A *ᵥ l) i =
+      ∑ j, ‖A i j‖ * w j := by
+    simp only [Pi.add_apply, add_sub_add_left_eq_sub, Matrix.mulVec, dotProduct,
+      ← Finset.sum_sub_distrib, ← mul_sub, Real.norm_eq_abs]
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    rcases le_or_gt 0 (A i j) with hj | hj
+    · simp only [u, l, w, ite_eq_left hj, abs_of_nonneg hj]
+    · simp only [u, l, w, ite_eq_right hj.not_ge, abs_of_neg hj]
+      ring
+  exact he ▸ hwidth
+
+open scoped Matrix.Norms.Operator in
 /-- **Gap 7.10.** Strict inclusion of the Krawczyk image certifies nonsingularity,
 uniqueness and a root enclosure. The map is `C¹` near the shifted box `x₀ + X`. -/
 theorem existsUnique_zero_of_krawczyk_subset_interior {ι : Type*} [Fintype ι] [DecidableEq ι]
@@ -662,7 +496,91 @@ theorem existsUnique_zero_of_krawczyk_subset_interior {ι : Type*} [Fintype ι] 
       R.det ≠ 0 ∧ (∀ A ∈ intervalMatrix J, A.det ≠ 0) ∧
       (∃! y, y ∈ intervalBox X ∧ f (x₀ + y) = 0) ∧
       ∀ y ∈ intervalBox X, f (x₀ + y) = 0 → y ∈ K := by
-  sorry
+  dsimp only
+  intro hK
+  have hunit (A : Matrix ι ι ℝ) (hA : A ∈ intervalMatrix J) : IsUnit (R * A) := by
+    let T : Matrix ι ι ℝ := 1 - R * A
+    have ht : (fun y ↦ -(R *ᵥ f x₀) + T *ᵥ y) '' intervalBox X ⊆
+        interior (intervalBox X) := by
+      rintro _ ⟨y, hy, rfl⟩
+      exact hK ⟨A, hA, y, hy, rfl⟩
+    obtain ⟨w, hw, hrow⟩ := exists_weighted_row_sum_lt_of_affine_image_subset_interior T X _ ht
+    obtain ⟨D, hD⟩ := exists_weighted_conjugate_lt_one T w hw hrow
+    let U : Matrix ι ι ℝ := D
+    let V : Matrix ι ι ℝ := ↑(D⁻¹)
+    have hsmall : ‖V * T * U‖ < 1 := hD
+    have hconj : IsUnit (1 - V * T * U) := isUnit_one_sub_of_norm_lt_one hsmall
+    have he : 1 - V * T * U = V * (R * A) * U := by
+      dsimp only [T]
+      rw [mul_sub, sub_mul, mul_one, show V * U = 1 from D.inv_mul, sub_sub_cancel]
+    rw [he] at hconj
+    have he' : R * A = U * (V * (R * A) * U) * V := by
+      simp only [← mul_assoc, show U * V = 1 from D.mul_inv, one_mul]
+      rw [mul_assoc, show U * V = 1 from D.mul_inv, mul_one]
+    rw [he']
+    exact (D.isUnit.mul hconj).mul (D⁻¹).isUnit
+  have hdet (A : Matrix ι ι ℝ) (hA : A ∈ intervalMatrix J) : R.det * A.det ≠ 0 := by
+    simpa only [Matrix.det_mul, isUnit_iff_ne_zero] using
+      (Matrix.isUnit_iff_isUnit_det _).mp (hunit A hA)
+  obtain ⟨A₀, hA₀, _⟩ := hJ 0 hx
+  have hR : R.det ≠ 0 := left_ne_zero_of_mul (hdet A₀ hA₀)
+  have hA (A : Matrix ι ι ℝ) (hA₁ : A ∈ intervalMatrix J) : A.det ≠ 0 :=
+    right_ne_zero_of_mul (hdet A hA₁)
+  refine ⟨hR, hA, ?_⟩
+  let g (y : ι → ℝ) := f (x₀ + y)
+  have hg (y : ι → ℝ) (hy : y ∈ intervalBox X) : ContDiffAt ℝ 1 g y :=
+    (hf y hy).comp y (contDiffAt_const.add contDiffAt_id)
+  have hJg (y : ι → ℝ) (hy : y ∈ intervalBox X) :
+      ∃ A ∈ intervalMatrix J, ∀ v, fderiv ℝ g y v = A *ᵥ v := by
+    obtain ⟨A, hA, hD⟩ := hJ y hy
+    refine ⟨A, hA, fun v ↦ ?_⟩
+    have hderiv : HasFDerivAt g (fderiv ℝ f (x₀ + y)) y := by
+      simpa only [g, Function.comp_def, ContinuousLinearMap.comp_id] using
+        ((hf y hy).differentiableAt one_ne_zero).hasFDerivAt.comp y
+          ((hasFDerivAt_id y).const_add x₀)
+    rw [hderiv.fderiv, hD]
+  have hsec {x y : ι → ℝ} (hx : x ∈ intervalBox X) (hy : y ∈ intervalBox X) :=
+    averagedJacobian_mem_and_mulVec_sub (convex_intervalBox X) hg J hJg hx hy
+  let G (y : ι → ℝ) := y - R *ᵥ g y
+  have hG (y : ι → ℝ) (hy : y ∈ intervalBox X) : G y ∈
+      {z | ∃ A ∈ intervalMatrix J, ∃ u ∈ intervalBox X,
+        z = -(R *ᵥ f x₀) + (1 - R * A) *ᵥ u} := by
+    obtain ⟨hM, hsec'⟩ := hsec hx hy
+    refine ⟨averagedJacobian g 0 y, hM, y, hy, ?_⟩
+    rw [sub_zero] at hsec'
+    rw [Matrix.sub_mulVec, Matrix.one_mulVec, ← Matrix.mulVec_mulVec, hsec',
+      Matrix.mulVec_sub]
+    have hg₀ : g 0 = f x₀ := by simp only [g, add_zero]
+    rw [← hg₀]
+    dsimp only [G]
+    abel
+  have hcMul : Continuous fun v ↦ R *ᵥ v := continuous_const.matrix_mulVec continuous_id
+  have hGc : ContinuousOn G (intervalBox X) :=
+    continuousOn_id.sub (hcMul.comp_continuousOn
+      (fun y hy ↦ (hg y hy).continuousAt.continuousWithinAt))
+  -- Brouwer gives a fixed point of the preconditioned residual map inside the box.
+  obtain ⟨y, hy, hfix⟩ := TauCeti.brouwerFixedPoint_compactConvex_continuousOn
+    (isCompact_intervalBox X) (convex_intervalBox X) ⟨0, hx⟩ hGc
+    (fun z hz ↦ interior_subset (hK (hG z hz)))
+  have hinj {A : Matrix ι ι ℝ} (hA : A.det ≠ 0) : Function.Injective (A *ᵥ ·) :=
+    Matrix.mulVec_injective_iff_isUnit.mpr <|
+      (Matrix.isUnit_iff_isUnit_det _).mpr (isUnit_iff_ne_zero.mpr hA)
+  have hyzero : g y = 0 := by
+    have hEq : y - R *ᵥ g y = y := hfix.eq
+    apply hinj hR
+    change R *ᵥ g y = R *ᵥ (0 : ι → ℝ)
+    rw [Matrix.mulVec_zero]
+    exact sub_eq_self.mp hEq
+  refine ⟨⟨y, ⟨hy, hyzero⟩, ?_⟩, ?_⟩
+  · intro z hz
+    obtain ⟨hM, hEq⟩ := hsec hy hz.1
+    have hz0 : g z = 0 := hz.2
+    rw [hz0, hyzero, sub_self, ← Matrix.mulVec_zero (A := averagedJacobian g y z)] at hEq
+    exact sub_eq_zero.mp (hinj (hA _ hM) hEq)
+  · intro z hz hz0
+    change g z = 0 at hz0
+    have hEq : G z = z := by simp only [G, hz0, Matrix.mulVec_zero, sub_zero]
+    exact hEq ▸ hG z hz
 
 /-- A preconditioned residual bounds the error of an approximate solution of `A y = b` when the
 approximate inverse `R` has defect `1 - R ∘ A` of norm less than one. No completeness or
@@ -715,13 +633,24 @@ theorem norm_error_le_of_approximateInverse {n : ℕ}
   rw [hres]
   exact norm_sub_le_of_norm_one_sub_comp_lt_one _ _ hAx' h
 
+open scoped Matrix.Norms.Operator in
 /-- **Gap 7.12.** A strict interior affine enclosure forces the linear part to
 have spectral radius less than one. -/
 theorem realMatrixSpectralRadius_lt_one_of_image_subset_interior {n : ℕ}
     (A : Matrix (Fin n) (Fin n) ℝ) (X : Fin n → NonemptyInterval ℝ) (b : Fin n → ℝ)
     (h : (fun x ↦ b + A *ᵥ x) '' intervalBox X ⊆ interior (intervalBox X)) :
     realMatrixSpectralRadius A < 1 := by
-  sorry
+  let _ : NormedRing (Matrix (Fin n) (Fin n) ℂ) := Matrix.linftyOpNormedRing
+  obtain ⟨w, hw, hrow⟩ := exists_weighted_row_sum_lt_of_affine_image_subset_interior A X b h
+  let M := A.map Complex.ofReal
+  obtain ⟨D, hD⟩ := exists_weighted_conjugate_lt_one M w hw (fun i ↦ by
+    simpa only [M, Matrix.map_apply, Complex.norm_real, Real.norm_eq_abs] using hrow i)
+  let B := (↑(D⁻¹) : Matrix (Fin n) (Fin n) ℂ) * M * (D : Matrix (Fin n) (Fin n) ℂ)
+  have hs : spectrum ℂ B = spectrum ℂ M := spectrum.units_conjugate (u := D⁻¹)
+  have hr : spectralRadius ℂ M = spectralRadius ℂ B := by
+    simp only [spectralRadius_eq_of_unital, hs]
+  rw [realMatrixSpectralRadius_def, show A.map Complex.ofReal = M from rfl, hr]
+  exact (spectralRadius_le_nnNorm B).trans_lt (ENNReal.coe_lt_coe.mpr hD)
 
 /-- Integrating a monotone radial bound on the variation of the derivative bounds the
 linearization remainder on a ball. -/

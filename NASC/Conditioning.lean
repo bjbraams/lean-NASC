@@ -1,6 +1,7 @@
 module
 
 public import Mathlib.Analysis.Calculus.FDeriv.Basic
+public import Mathlib.Analysis.Convex.DoublyStochasticMatrix
 public import Mathlib.Analysis.CStarAlgebra.Matrix
 public import Mathlib.Analysis.InnerProductSpace.SingularValues
 public import Mathlib.LinearAlgebra.Matrix.Charpoly.Basic
@@ -8,9 +9,12 @@ public import Mathlib.LinearAlgebra.Matrix.Rank
 public import Mathlib.Analysis.Normed.Module.FiniteDimension
 public import TauCeti.Analysis.InnerProductSpace.UnitarilyInvariantSeminorm.Basic
 
+import Mathlib.Analysis.Convex.Birkhoff
 import Mathlib.Analysis.Normed.Module.HahnBanach
 import NASC.Support.Algebra
 import TauCeti.Analysis.Matrix.Eigenvalues.Interlacing
+import TauCeti.Analysis.Matrix.Frobenius
+import TauCeti.Analysis.Matrix.Normal
 
 /-!
 # Conditioning and matrix perturbations
@@ -23,7 +27,8 @@ subspaces. Gap numbers refer to section 2 of `GAPS.md`. The conditioning proofs 
 converse local Lipschitz estimate for Fréchet derivatives and Hahn–Banach norming
 functionals. TauCeti's singular-vector bounds give the least-singular-value estimates, and its
 Cauchy interlacing theorem applies to the Gram matrices. Mirsky's inequality is stated with its
-unitarily invariant seminorms.
+unitarily invariant seminorms. The normal Hoffman–Wielandt proof uses TauCeti's
+unitary diagonalization and Frobenius trace identity, together with Mathlib's Birkhoff theorem.
 
 ## Notation
 
@@ -545,6 +550,139 @@ theorem singularValues_submatrix_interlace {𝕜 : Type*} [RCLike 𝕜] {m n : �
     rw [hA, hB]
     exact ⟨le_rfl, A.toEuclideanLin.singularValues_nonneg _⟩
 
+/-- Equal root lists admit a bijection that matches equal entries, counting multiplicity. -/
+theorem exists_perm_comp_eq_of_multiset_ofFn_eq {ι : Type*} {n : ℕ} {a b : Fin n → ι}
+    (h : Multiset.ofList (List.ofFn a) = Multiset.ofList (List.ofFn b)) :
+    ∃ e : Equiv.Perm (Fin n), ∀ i, b (e i) = a i := by
+  classical
+  have hcard (z : ι) : Fintype.card {i // a i = z} = Fintype.card {i // b i = z} := by
+    simpa only [Fintype.card_subtype, Multiset.coe_count, List.count_ofFn] using
+      congrArg (Multiset.count z) h
+  let e (z : ι) := Fintype.equivOfCardEq (hcard z)
+  exact ⟨Equiv.ofFiberEquiv e, Equiv.ofFiberEquiv_map e⟩
+
+/-- Unitary diagonalization of a normal matrix enumerates its characteristic roots. -/
+theorem exists_unitary_diagonal_of_normal_roots {n : ℕ}
+    (A : Matrix (Fin n) (Fin n) ℂ) [IsStarNormal A] :
+    ∃ Q ∈ unitary (Matrix (Fin n) (Fin n) ℂ), ∃ a : Fin n → ℂ,
+      Qᴴ * A * Q = Matrix.diagonal a ∧
+        Multiset.ofList (List.ofFn a) = A.charpoly.roots := by
+  -- Use TauCeti's spectral theorem for complex normal matrices.
+  obtain ⟨Q, hQ, a, ha⟩ := Matrix.exists_mem_unitaryGroup_star_mul_mul_eq_diagonal A
+  rw [Matrix.star_eq_conjTranspose] at ha
+  have hu : Q * Qᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hQ
+  have hp : (Matrix.diagonal a).charpoly = A.charpoly := by
+    rw [← ha, Matrix.charpoly_mul_comm, ← Matrix.mul_assoc, hu, Matrix.one_mul]
+  refine ⟨Q, hQ, a, ha, ?_⟩
+  rw [← hp, Matrix.charpoly_diagonal]
+  have hprod : (∏ i, (Polynomial.X - Polynomial.C (a i))) =
+      ((Multiset.ofList (List.ofFn a)).map (fun z ↦ Polynomial.X - Polynomial.C z)).prod := by
+    rw [← Fin.univ_val_map, Multiset.map_map]
+    rfl
+  rw [hprod, Polynomial.roots_multiset_prod_X_sub_C]
+
+/-- The squared moduli of the entries of a unitary matrix form a doubly stochastic matrix. -/
+theorem sq_norm_matrix_mem_doublyStochastic_of_unitary {n : Type*}
+    [Fintype n] [DecidableEq n] {Q : Matrix n n ℂ}
+    (hQ : Q ∈ unitary (Matrix n n ℂ)) :
+    Matrix.of (fun i j ↦ ‖Q i j‖ ^ 2) ∈ doublyStochastic ℝ n := by
+  have hl : Q * Qᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hQ
+  have hr : Qᴴ * Q = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff'.mp hQ
+  have hsq (z : ℂ) : (z * star z).re = ‖z‖ ^ 2 := by
+    rw [RCLike.star_def, RCLike.mul_conj]
+    norm_num [pow_two, Complex.mul_re]
+  refine mem_doublyStochastic_iff_sum.mpr ⟨fun _ _ ↦ sq_nonneg _, ?_, ?_⟩
+  · intro i
+    have h := congrArg (fun M : Matrix n n ℂ ↦ (M i i).re) hl
+    simpa only [Matrix.mul_apply, Matrix.conjTranspose_apply, starRingEnd_apply,
+      Complex.re_sum, hsq, Matrix.one_apply_eq, Complex.one_re, Matrix.of_apply] using h
+  · intro j
+    have h := congrArg (fun M : Matrix n n ℂ ↦ (M j j).re) hr
+    simpa only [Matrix.mul_apply, Matrix.conjTranspose_apply, starRingEnd_apply,
+      mul_comm (star _), Complex.re_sum, hsq, Matrix.one_apply_eq, Complex.one_re, Matrix.of_apply]
+      using h
+
+/-- A linear assignment cost at a doubly stochastic matrix bounds the minimum
+cost over permutations from above. -/
+theorem exists_perm_sum_le_sum_mul_of_doublyStochastic {n : Type*} [Fintype n] [DecidableEq n]
+    {W : Matrix n n ℝ} (hW : W ∈ doublyStochastic ℝ n) (F : Matrix n n ℝ) :
+    ∃ e : Equiv.Perm n, ∑ i, F i (e i) ≤ ∑ i, ∑ j, W i j * F i j := by
+  classical
+  let L : Matrix n n ℝ →ₗ[ℝ] ℝ :=
+    { toFun := fun W ↦ ∑ i, ∑ j, W i j * F i j
+      map_add' := fun A B ↦ by simp only [Matrix.add_apply, add_mul, Finset.sum_add_distrib]
+      map_smul' := fun c A ↦ by
+        simp only [RingHom.id_apply, Matrix.smul_apply, smul_eq_mul, mul_assoc, Finset.mul_sum] }
+  let cost (σ : Equiv.Perm n) := ∑ i, F i (σ i)
+  obtain ⟨e, -, he⟩ :=
+    Finset.exists_min_image Finset.univ cost ⟨1, Finset.mem_univ _⟩
+  -- Birkhoff's theorem writes the weights as a convex combination of assignment matrices.
+  obtain ⟨w, hw, hsum, hm⟩ := exists_eq_sum_perm_of_mem_doublyStochastic hW
+  have hp (σ : Equiv.Perm n) : L (σ.permMatrix ℝ) = cost σ := by
+    change (∑ i, ∑ j, (σ.permMatrix ℝ) i j * F i j) = ∑ i, F i (σ i)
+    simp [Equiv.Perm.permMatrix, PEquiv.toMatrix_apply, Equiv.toPEquiv_apply, ite_mul]
+  refine ⟨e, ?_⟩
+  change cost e ≤ L W
+  calc
+    cost e = (∑ σ, w σ) * cost e := by rw [hsum, one_mul]
+    _ = ∑ σ, w σ * cost e := Finset.sum_mul ..
+    _ ≤ ∑ σ, w σ * cost σ := Finset.sum_le_sum fun σ _ ↦
+      mul_le_mul_of_nonneg_left (he σ (Finset.mem_univ _)) (hw σ)
+    _ = L W := by rw [← hm, map_sum]; simp only [map_smul, hp, smul_eq_mul]
+
+/-- Multiplication on the left and right by unitary matrices preserves the
+sum of squared entry norms. -/
+theorem sum_sq_norm_conjTranspose_mul_mul_of_unitary {n : Type*} [Fintype n] [DecidableEq n]
+    (U X V : Matrix n n ℂ) (hU : U ∈ unitary (Matrix n n ℂ))
+    (hV : V ∈ unitary (Matrix n n ℂ)) :
+    ∑ i, ∑ j, ‖(Uᴴ * X * V) i j‖ ^ 2 = ∑ i, ∑ j, ‖X i j‖ ^ 2 := by
+  have hu : U * Uᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hU
+  have hv : V * Vᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hV
+  -- Express the two squared Frobenius norms by traces.
+  rw [← Matrix.re_trace_mul_conjTranspose_self, ← Matrix.re_trace_mul_conjTranspose_self,
+    Matrix.conjTranspose_mul, Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose]
+  have hmul : Uᴴ * X * V * (Vᴴ * (Xᴴ * U)) = Uᴴ * (X * Xᴴ) * U := by
+    calc
+      _ = Uᴴ * X * (V * Vᴴ) * (Xᴴ * U) := by simp only [Matrix.mul_assoc]
+      _ = _ := by rw [hv, Matrix.mul_one]; simp only [Matrix.mul_assoc]
+  rw [hmul, Matrix.trace_mul_cycle, ← Matrix.mul_assoc, hu, Matrix.one_mul]
+
+/-- The Frobenius distance between normal matrices bounds an assignment cost
+for their diagonal entries in unitary eigenbases. -/
+theorem exists_perm_sum_norm_sq_le_of_unitary_diagonal {n : Type*}
+    [Fintype n] [DecidableEq n] {A B U V : Matrix n n ℂ} {a b : n → ℂ}
+    (hU : U ∈ unitary (Matrix n n ℂ)) (hV : V ∈ unitary (Matrix n n ℂ))
+    (ha : Uᴴ * A * U = Matrix.diagonal a) (hb : Vᴴ * B * V = Matrix.diagonal b) :
+    ∃ e : Equiv.Perm n, ∑ i, ‖a i - b (e i)‖ ^ 2 ≤ ∑ i, ∑ j, ‖A i j - B i j‖ ^ 2 := by
+  let Q := Uᴴ * V
+  have hQ : Q ∈ unitary (Matrix n n ℂ) := mul_mem (by
+    simpa only [Matrix.star_eq_conjTranspose] using Unitary.star_mem hU) hV
+  have hu : U * Uᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hU
+  have hv : V * Vᴴ = 1 := by
+    simpa only [Matrix.star_eq_conjTranspose] using Matrix.mem_unitaryGroup_iff.mp hV
+  have hUa : Uᴴ * A = Matrix.diagonal a * Uᴴ := by
+    rw [← ha, Matrix.mul_assoc (Uᴴ * A), hu, Matrix.mul_one]
+  have hVb : B * V = V * Matrix.diagonal b := by
+    rw [← hb, ← Matrix.mul_assoc V, ← Matrix.mul_assoc V, hv, Matrix.one_mul]
+  have hsub : Uᴴ * (A - B) * V = Matrix.diagonal a * Q - Q * Matrix.diagonal b := by
+    rw [mul_sub, sub_mul, hUa, Matrix.mul_assoc (Matrix.diagonal a),
+      Matrix.mul_assoc Uᴴ B, hVb, ← Matrix.mul_assoc Uᴴ V]
+  obtain ⟨e, he⟩ := exists_perm_sum_le_sum_mul_of_doublyStochastic
+    (sq_norm_matrix_mem_doublyStochastic_of_unitary hQ)
+    (Matrix.of fun i j ↦ ‖a i - b j‖ ^ 2)
+  refine ⟨e, he.trans_eq ?_⟩
+  simp only [Matrix.of_apply, ← Matrix.sub_apply]
+  rw [← sum_sq_norm_conjTranspose_mul_mul_of_unitary U (A - B) V hU hV, hsub]
+  refine Finset.sum_congr rfl fun i _ ↦ Finset.sum_congr rfl fun j _ ↦ ?_
+  simp only [Matrix.sub_apply, Matrix.diagonal_mul, Matrix.mul_diagonal]
+  rw [mul_comm (Q i j), ← sub_mul, norm_mul, mul_pow, mul_comm]
+
 /-- **Gap 2.11.** Spectra of normal matrices admit a matching controlled in Frobenius
 norm. The input lists enumerate characteristic roots with multiplicity. -/
 theorem exists_perm_sum_norm_sq_le_of_isStarNormal {n : ℕ}
@@ -553,7 +691,19 @@ theorem exists_perm_sum_norm_sq_le_of_isStarNormal {n : ℕ}
     (hβ : Multiset.ofList (List.ofFn β) = B.charpoly.roots) :
     ∃ e : Equiv.Perm (Fin n),
       ∑ i, ‖α i - β (e i)‖ ^ 2 ≤ ∑ i, ∑ j, ‖A i j - B i j‖ ^ 2 := by
-  sorry
+  have : IsStarNormal A := hA
+  have : IsStarNormal B := hB
+  obtain ⟨U, hU, a, ha, ha'⟩ := exists_unitary_diagonal_of_normal_roots A
+  obtain ⟨V, hV, b, hb, hb'⟩ := exists_unitary_diagonal_of_normal_roots B
+  obtain ⟨p, hp⟩ := exists_perm_comp_eq_of_multiset_ofFn_eq (hα.trans ha'.symm)
+  obtain ⟨q, hq⟩ := exists_perm_comp_eq_of_multiset_ofFn_eq (hβ.trans hb'.symm)
+  obtain ⟨e, he⟩ := exists_perm_sum_norm_sq_le_of_unitary_diagonal hU hV ha hb
+  refine ⟨p.trans (e.trans q.symm), ?_⟩
+  have hmatch (i : Fin n) : β ((p.trans (e.trans q.symm)) i) = b (e (p i)) := by
+    rw [← hq]
+    simp only [Equiv.trans_apply, Equiv.apply_symm_apply]
+  simp_rw [← hp, hmatch]
+  exact (Equiv.sum_comp p fun i ↦ ‖a i - b (e i)‖ ^ 2).le.trans he
 
 /-- The closed Gershgorin disc centered at a diagonal entry. -/
 def gershgorinDisc {n : Type*} [Fintype n] [DecidableEq n] (A : Matrix n n ℂ) (i : n) :

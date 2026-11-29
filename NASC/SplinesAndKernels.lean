@@ -4,8 +4,12 @@ public import Mathlib.Analysis.Calculus.IteratedDeriv.Defs
 public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
 public import Mathlib.MeasureTheory.Measure.Support
 
+import Mathlib.Analysis.Calculus.ContDiff.Polynomial
+import Mathlib.Analysis.Calculus.Deriv.Polynomial
+import Mathlib.Analysis.Calculus.IteratedDeriv.Lemmas
 import Mathlib.GroupTheory.CosetCover
 import Mathlib.LinearAlgebra.Vandermonde
+import Mathlib.MeasureTheory.Integral.IntervalIntegral.IntegrationByParts
 import NASC.Support.Analysis
 
 /-!
@@ -15,7 +19,8 @@ B-spline recursion and collocation, cubic spline estimates, and radial kernel po
 and interpolation in the native Hilbert space. See gaps 11.2–11.13.
 The kernel interpolation error proof uses Mathlib's self-adjointness identity for
 orthogonal projection. Strict Fourier Gram positivity uses Mathlib’s finite union theorem
-for proper subspaces and Vandermonde nonsingularity.
+for proper subspaces and Vandermonde nonsingularity. The natural spline curvature
+identity uses Mathlib's interval integration by parts and summation over adjacent intervals.
 
 ## Main definitions
 
@@ -177,6 +182,113 @@ theorem isCubicSpline_iff {n : ℕ} (t : Fin (n + 1) → ℝ) (s : ℝ → ℝ) 
       ∀ x ∈ Icc (t i.castSucc) (t i.succ), s x = p.eval x :=
   Iff.rfl
 
+/-- Where a twice continuously differentiable function agrees with a polynomial
+on a nondegenerate closed interval, their second derivatives agree at the endpoints as well. -/
+private theorem cubicPiece_iteratedDeriv_two_eq {a b : ℝ} (hab : a < b)
+    {s : ℝ → ℝ} (hs : ContDiff ℝ 2 s) (p : ℝ[X])
+    (heq : EqOn s (fun x ↦ p.eval x) (Icc a b)) :
+    EqOn (iteratedDeriv 2 s) (fun x ↦ p.derivative.derivative.eval x) (Icc a b) := by
+  intro x hx
+  have hdiff := uniqueDiffOn_Icc hab
+  have he := iteratedDerivWithin_congr (n := 2) heq hx
+  have hp : ContDiff ℝ 2 (fun y ↦ p.eval y) := by
+    simpa only [Polynomial.coe_aeval_eq_eval] using p.contDiff_aeval (𝕜 := ℝ) 2
+  rw [iteratedDerivWithin_eq_iteratedDeriv hdiff hs.contDiffAt hx,
+    iteratedDerivWithin_eq_iteratedDeriv hdiff hp.contDiffAt hx] at he
+  rw [he, iteratedDeriv_succ, iteratedDeriv_one]
+  simp only [funext (fun y ↦ p.deriv (x := y)), Polynomial.deriv]
+
+/-- Twice integrating by parts on one cubic cell leaves its endpoint
+contribution when the interpolation defect vanishes at both ends. -/
+private theorem integral_cubicPiece_curvature_mul_defect {a b : ℝ} (hab : a < b)
+    {f s : ℝ → ℝ} (hf : ContDiff ℝ 2 f) (hs : ContDiff ℝ 2 s) (p : ℝ[X])
+    (hp : p.natDegree ≤ 3) (heq : EqOn s (fun x ↦ p.eval x) (Icc a b))
+    (ha : s a = f a) (hb : s b = f b) :
+    (∫ x in a..b, (iteratedDeriv 2 f x - iteratedDeriv 2 s x) * iteratedDeriv 2 s x) =
+      (deriv f b - deriv s b) * iteratedDeriv 2 s b -
+        (deriv f a - deriv s a) * iteratedDeriv 2 s a := by
+  let q := p.derivative.derivative
+  let c := q.derivative.coeff 0
+  have hq : q.derivative.natDegree ≤ 0 :=
+    (natDegree_derivative_le _).trans (by
+      have h₀ := natDegree_derivative_le p
+      have h₁ := natDegree_derivative_le p.derivative
+      dsimp only [q]
+      omega)
+  have hc : q.derivative = C c := eq_C_of_natDegree_le_zero hq
+  have hpiece (x : ℝ) (hx : x ∈ Icc a b) : iteratedDeriv 2 s x = q.eval x :=
+    cubicPiece_iteratedDeriv_two_eq hab hs p heq hx
+  have hq' (x : ℝ) : HasDerivAt (fun y ↦ q.eval y) c x := by
+    simpa only [hc, eval_C] using q.hasDerivAt x
+  have hf₀ := hf.differentiable (by norm_num : (2 : ℕ∞ω) ≠ 0)
+  have hs₀ := hs.differentiable (by norm_num : (2 : ℕ∞ω) ≠ 0)
+  have hf₁ : Differentiable ℝ (deriv f) := by
+    simpa only [iteratedDeriv_one] using hf.differentiable_iteratedDeriv 1 (by norm_num)
+  have hs₁ : Differentiable ℝ (deriv s) := by
+    simpa only [iteratedDeriv_one] using hs.differentiable_iteratedDeriv 1 (by norm_num)
+  have hg₁ (x : ℝ) : HasDerivAt (fun y ↦ f y - s y) (deriv f x - deriv s x) x :=
+    (hf₀ x).hasDerivAt.sub (hs₀ x).hasDerivAt
+  have hg₂ (x : ℝ) : HasDerivAt (fun y ↦ deriv f y - deriv s y)
+      (iteratedDeriv 2 f x - iteratedDeriv 2 s x) x := by
+    simpa only [Pi.sub_def, iteratedDeriv_succ (n := 1), iteratedDeriv_one] using
+      (hf₁ x).hasDerivAt.sub (hs₁ x).hasDerivAt
+  have hqc : Continuous (fun x ↦ q.eval x) :=
+    continuous_iff_continuousAt.mpr fun x ↦ (hq' x).continuousAt
+  have h₁ : IntervalIntegrable (fun x ↦ deriv f x - deriv s x) volume a b :=
+    (hf₁.continuous.sub hs₁.continuous).intervalIntegrable a b
+  have h₂ : IntervalIntegrable (fun x ↦ iteratedDeriv 2 f x - iteratedDeriv 2 s x) volume a b :=
+    ((hf.continuous_iteratedDeriv 2 le_rfl).sub
+      (hs.continuous_iteratedDeriv 2 le_rfl)).intervalIntegrable a b
+  -- Apply Mathlib's integration-by-parts identity to the derivative defect.
+  have hparts := intervalIntegral.integral_deriv_mul_eq_sub
+    (fun x _ ↦ hg₂ x) (fun x _ ↦ hq' x) h₂ (continuous_const.intervalIntegrable a b)
+  have hzero : (∫ x in a..b, (deriv f x - deriv s x) * c) = 0 := by
+    rw [intervalIntegral.integral_mul_const,
+      intervalIntegral.integral_eq_sub_of_hasDerivAt (fun x _ ↦ hg₁ x) h₁, ha, hb]
+    simp only [sub_self, zero_mul]
+  rw [intervalIntegral.integral_add (h₂.mul_continuousOn hqc.continuousOn)
+    (h₁.mul_continuousOn continuous_const.continuousOn), hzero, add_zero] at hparts
+  rw [← hpiece a (left_mem_Icc.mpr hab.le), ← hpiece b (right_mem_Icc.mpr hab.le)] at hparts
+  refine (intervalIntegral.integral_congr fun x hx ↦ ?_).trans hparts
+  rw [hpiece x (uIcc_of_le hab.le ▸ hx)]
+
+/-- The curvature of a natural spline is orthogonal to the curvature of every
+interpolation defect. -/
+private theorem integral_cubicSpline_curvature_mul_defect_eq_zero {n : ℕ}
+    (t : Fin (n + 1) → ℝ) (ht : StrictMono t)
+    {f s : ℝ → ℝ} (hf : ContDiff ℝ 2 f) (hs : IsCubicSpline t s)
+    (hvals : ∀ i, s (t i) = f (t i)) (ha : iteratedDeriv 2 s (t 0) = 0)
+    (hb : iteratedDeriv 2 s (t (Fin.last n)) = 0) :
+    (∫ x in t 0..t (Fin.last n),
+      (iteratedDeriv 2 f x - iteratedDeriv 2 s x) * iteratedDeriv 2 s x) = 0 := by
+  let A (i : ℕ) := t ⟨min i n, Nat.lt_succ_of_le (min_le_right _ _)⟩
+  let G (x : ℝ) := (deriv f x - deriv s x) * iteratedDeriv 2 s x
+  let F (x : ℝ) := (iteratedDeriv 2 f x - iteratedDeriv 2 s x) * iteratedDeriv 2 s x
+  have hcont : Continuous F := ((hf.continuous_iteratedDeriv 2 le_rfl).sub
+    (hs.1.continuous_iteratedDeriv 2 le_rfl)).mul (hs.1.continuous_iteratedDeriv 2 le_rfl)
+  have hcell (i : ℕ) (hi : i < n) : (∫ x in A i..A (i + 1), F x) =
+      G (A (i + 1)) - G (A i) := by
+    let j : Fin n := ⟨i, hi⟩
+    obtain ⟨p, hp, he⟩ := hs.2 j
+    have hcell := integral_cubicPiece_curvature_mul_defect (ht j.castSucc_lt_succ)
+      hf hs.1 p hp he (hvals j.castSucc) (hvals j.succ)
+    -- Both adjacent natural indices lie within the mesh index range.
+    have hA : A i = t j.castSucc := by simp only [A, min_eq_left hi.le, j]; rfl
+    have hA' : A (i + 1) = t j.succ := by
+      simp only [A, min_eq_left (Nat.succ_le_of_lt hi), j]
+      rfl
+    simpa only [F, G, hA, hA'] using hcell
+  have hA₀ : A 0 = t 0 := by simp only [A, zero_min]; rfl
+  have hAₙ : A n = t (Fin.last n) := by simp only [A, min_self]; rfl
+  calc
+    _ = ∑ i ∈ Finset.range n, ∫ x in A i..A (i + 1), F x := by
+      rw [intervalIntegral.sum_integral_adjacent_intervals (fun i _ ↦
+        hcont.intervalIntegrable (A i) (A (i + 1))), hA₀, hAₙ]
+    _ = G (A n) - G (A 0) := by
+      rw [Finset.sum_congr rfl (fun i hi ↦ hcell i (Finset.mem_range.mp hi)),
+        Finset.sum_range_sub (fun i ↦ G (A i))]
+    _ = 0 := by simp only [hA₀, hAₙ, G, ha, hb, mul_zero, sub_zero]
+
 /-- **Gap 11.6.** The natural interpolating cubic spline minimizes `∫ (s'')²`.
 The energy identity quantifies the difference from any `C²` interpolant `f`. -/
 theorem cubicSpline_curvature_identity {n : ℕ} (t : Fin (n + 1) → ℝ) (ht : StrictMono t)
@@ -186,7 +298,30 @@ theorem cubicSpline_curvature_identity {n : ℕ} (t : Fin (n + 1) → ℝ) (ht :
     let b := t (Fin.last n)
     (∫ x in a..b, (iteratedDeriv 2 f x - iteratedDeriv 2 s x) ^ 2) =
       (∫ x in a..b, iteratedDeriv 2 f x ^ 2) - (∫ x in a..b, iteratedDeriv 2 s x ^ 2) := by
-  sorry
+  dsimp only
+  let a := t 0
+  let b := t (Fin.last n)
+  let u := iteratedDeriv 2 f
+  let v := iteratedDeriv 2 s
+  have hu : Continuous u := hf.continuous_iteratedDeriv 2 le_rfl
+  have hv : Continuous v := hs.1.continuous_iteratedDeriv 2 le_rfl
+  have hzero : (∫ x in a..b, (u x - v x) * v x) = 0 :=
+    integral_cubicSpline_curvature_mul_defect_eq_zero t ht hf hs hvals ha hb
+  have he (x : ℝ) : (u x - v x) ^ 2 =
+      (u x ^ 2 - v x ^ 2) - 2 * ((u x - v x) * v x) := by ring
+  -- Expand the square and use the curvature orthogonality.
+  change (∫ x in a..b, (u x - v x) ^ 2) = _
+  simp_rw [he]
+  have hu₂ : Continuous (fun x ↦ u x ^ 2) := by fun_prop
+  have hv₂ : Continuous (fun x ↦ v x ^ 2) := by fun_prop
+  have hA : IntervalIntegrable (fun x ↦ u x ^ 2 - v x ^ 2) volume a b :=
+    (hu₂.sub hv₂).intervalIntegrable a b
+  have hB : IntervalIntegrable (fun x ↦ 2 * ((u x - v x) * v x)) volume a b :=
+    ((hu.sub hv).mul hv).intervalIntegrable a b |>.const_mul 2
+  rw [intervalIntegral.integral_sub hA hB,
+    intervalIntegral.integral_const_mul, hzero, mul_zero, sub_zero,
+    intervalIntegral.integral_sub (hu₂.intervalIntegrable a b)
+      (hv₂.intervalIntegrable a b)]
 
 /-- **Gap 11.7.** For complete cubic spline interpolation on at least two nodes the orders
 for the function, first and second derivative are respectively four, three and two. With a

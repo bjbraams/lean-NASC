@@ -1,8 +1,10 @@
 module
 
 public import Mathlib.Analysis.CStarAlgebra.Matrix
+public import Mathlib.Analysis.InnerProductSpace.Adjoint
 public import Mathlib.Analysis.Normed.Algebra.Spectrum
 
+import Mathlib.Analysis.InnerProductSpace.Rayleigh
 import Mathlib.Analysis.Matrix.Order
 import Mathlib.Analysis.Normed.Algebra.GelfandFormula
 
@@ -29,6 +31,10 @@ Topic-free linear algebra used by several files of the library.
   convergence on the coordinate vectors.
 * `NASC.sq_sum_inner_le_sum_mul_sum_div`: the weighted Cauchy–Schwarz inequality for a finite
   sum of inner products.
+* `NASC.norm_comp_starProjection_eq_norm_comp_subtypeL`: the restricted operator norm.
+* `NASC.exists_unit_eq_smul_of_inner_eq_norm_sq_sub`: the bottom Rayleigh eigenvector
+  for a norm-difference quadratic form, using Mathlib’s Rayleigh extremum theorem.
+* `NASC.norm_symm_le_of_mul_sq_le_real_inner`: a coercive bound for an inverse.
 -/
 
 public section
@@ -219,5 +225,94 @@ theorem sum_mul_real_inner_nonneg_of_posSemidef {ι H : Type*} [Fintype ι]
       rw [Finset.sum_comm]
       exact Finset.sum_congr rfl fun _ _ ↦ Finset.sum_comm
     _ = _ := by simp only [hentry, Finset.sum_mul]
+
+/-- A similarity intertwining two matrices transfers uniform bounds on powers, with a
+factor given by the norms of the change of basis and its inverse. -/
+theorem exists_norm_pow_le_of_unit_mul_eq_mul {R : Type*} [NormedRing R]
+    {A B : R} (U : Rˣ)
+    (h : (U : R) * A = B * (U : R))
+    (hA : ∃ R : ℝ, ∀ k : ℕ, ‖A ^ k‖ ≤ R) :
+    ∃ R : ℝ, ∀ k : ℕ, ‖B ^ k‖ ≤ R := by
+  obtain ⟨C, hC⟩ := hA
+  have hpow (k : ℕ) : (U : R) * A ^ k = B ^ k * U := by
+    induction k with
+    | zero => rw [pow_zero, pow_zero, mul_one, one_mul]
+    | succ k ih => rw [pow_succ, pow_succ, ← mul_assoc, ih, mul_assoc, h, mul_assoc]
+  refine ⟨‖(U : R)‖ * C * ‖(↑(U⁻¹) : R)‖, fun k ↦ ?_⟩
+  have he : B ^ k = (U : R) * A ^ k * (↑(U⁻¹) : R) := by
+    rw [hpow, mul_assoc, U.mul_inv, mul_one]
+  rw [he]
+  exact (norm_mul_le _ _).trans (mul_le_mul_of_nonneg_right
+    ((norm_mul_le _ _).trans (mul_le_mul_of_nonneg_left (hC k) (norm_nonneg _))) (norm_nonneg _))
+
+/-- A self-adjoint operator with quadratic form `‖x‖² - ‖F x‖²` has a unit minimizer
+on the sphere of a nonzero finite-dimensional space. -/
+theorem exists_unit_eq_smul_of_inner_eq_norm_sq_sub {E F : Type*}
+    [NormedAddCommGroup E] [InnerProductSpace ℝ E] [FiniteDimensional ℝ E] [Nontrivial E]
+    [NormedAddCommGroup F] [NormedSpace ℝ F]
+    (T : E →L[ℝ] E) (hT : IsSelfAdjoint T) (L : E →L[ℝ] F)
+    (hform : ∀ x, inner ℝ (T x) x = ‖x‖ ^ 2 - ‖L x‖ ^ 2) :
+    ∃ x : E, ‖x‖ = 1 ∧ T x = (1 - ‖L‖ ^ 2) • x := by
+  obtain ⟨x, hx, hmax⟩ := (isCompact_sphere (0 : E) 1).exists_isMaxOn
+    (NormedSpace.sphere_nonempty.mpr (zero_le_one : (0 : ℝ) ≤ 1)) L.continuous.norm.continuousOn
+  have hx₁ : ‖x‖ = 1 := by simpa only [Metric.mem_sphere, dist_zero_right] using hx
+  have hL : ‖L‖ = ‖L x‖ := le_antisymm
+    (L.opNorm_le_of_unit_norm (norm_nonneg _) fun y hy ↦
+      hmax (by simpa only [Metric.mem_sphere, dist_zero_right] using hy))
+    (by simpa only [hx₁, mul_one] using L.le_opNorm x)
+  have hmin : IsMinOn T.reApplyInnerSelf (Metric.sphere (0 : E) ‖x‖) x := by
+    rw [hx₁]
+    intro y hy
+    have hy₁ : ‖y‖ = 1 := by simpa only [Metric.mem_sphere, dist_zero_right] using hy
+    have he (z : E) : T.reApplyInnerSelf z = ‖z‖ ^ 2 - ‖L z‖ ^ 2 := by
+      simpa only [ContinuousLinearMap.reApplyInnerSelf_apply, RCLike.re_to_real] using hform z
+    -- Unfold membership in the comparison set for the minimum.
+    change T.reApplyInnerSelf x ≤ T.reApplyInnerSelf y
+    rw [he x, he y, hx₁, hy₁]
+    exact sub_le_sub_left (pow_le_pow_left₀ (norm_nonneg _) (hmax hy) 2) _
+  -- Mathlib's Rayleigh extremum theorem turns the minimizing vector into an eigenvector.
+  have he := hT.eq_smul_self_of_isLocalExtrOn (Or.inl hmin.isLocalMinOn)
+  refine ⟨x, hx₁, ?_⟩
+  rw [he]
+  have h := hform x
+  simp only [ContinuousLinearMap.rayleighQuotient, ContinuousLinearMap.reApplyInnerSelf_apply,
+    RCLike.re_to_real, hx₁, one_pow, div_one, h, ← hL]
+  rfl
+
+/-- The norm of a map restricted to a projected subspace equals the norm of
+its composition with the orthogonal projection onto that subspace. -/
+theorem norm_comp_starProjection_eq_norm_comp_subtypeL {𝕜 E F : Type*}
+    [RCLike 𝕜] [NormedAddCommGroup E] [InnerProductSpace 𝕜 E] [CompleteSpace E]
+    [NormedAddCommGroup F] [NormedSpace 𝕜 F]
+    (V : Submodule 𝕜 E) [V.HasOrthogonalProjection] (S : E →L[𝕜] F) :
+    ‖S.comp V.starProjection‖ = ‖S.comp V.subtypeL‖ := by
+  let L := S.comp V.subtypeL
+  have he : S.comp V.starProjection = L.comp V.orthogonalProjectionOnto := rfl
+  refine le_antisymm ?_ (L.opNorm_le_bound (norm_nonneg _) fun x ↦ ?_)
+  · rw [he]
+    exact (ContinuousLinearMap.opNorm_comp_le _ _).trans
+      (mul_le_of_le_one_right (norm_nonneg _) V.orthogonalProjectionOnto_norm_le)
+  have hx : L x = (S.comp V.starProjection) x.val := by
+    simp only [L, ContinuousLinearMap.comp_apply, Submodule.subtypeL_apply,
+      V.starProjection_eq_self_iff.mpr x.property]
+  rw [hx]
+  exact (S.comp V.starProjection).le_opNorm x.val
+
+/-- A positive quadratic lower bound controls the norm of the inverse operator. -/
+theorem norm_symm_le_of_mul_sq_le_real_inner {E : Type*} [NormedAddCommGroup E]
+    [InnerProductSpace ℝ E] (C : E ≃L[ℝ] E) {c : ℝ} (hc : 0 < c)
+    (hcoer : ∀ y, c * ‖y‖ ^ 2 ≤ inner ℝ (C y) y) (x : E) :
+    ‖C.symm x‖ ≤ c⁻¹ * ‖x‖ := by
+  let y := C.symm x
+  by_cases hy : y = 0
+  · simp only [← show y = C.symm x from rfl, hy, norm_zero]
+    exact mul_nonneg (inv_nonneg.mpr hc.le) (norm_nonneg _)
+  apply (le_inv_mul_iff₀ hc).mpr
+  apply le_of_mul_le_mul_right _ (norm_pos_iff.mpr hy)
+  rw [mul_assoc, ← pow_two]
+  calc
+    _ ≤ inner ℝ (C y) y := hcoer y
+    _ ≤ ‖C y‖ * ‖y‖ := real_inner_le_norm _ _
+    _ = ‖x‖ * ‖y‖ := by rw [C.apply_symm_apply]
 
 end NASC

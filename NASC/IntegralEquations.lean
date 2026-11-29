@@ -6,8 +6,10 @@ public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
 public import Mathlib.Topology.ContinuousMap.Compact
 public import Mathlib.Algebra.Polynomial.Eval.Defs
 
-import Mathlib.Analysis.Normed.Operator.Compact.FredholmAlternative
+import Mathlib.Analysis.Normed.Operator.BanachSteinhaus
 import Mathlib.Topology.ContinuousMap.Bounded.ArzelaAscoli
+import Mathlib.Topology.UniformSpace.Ascoli
+import NASC.Support.Analysis
 import TauCeti.Analysis.Fredholm.CompactPerturbation
 
 /-!
@@ -21,6 +23,8 @@ bounded neighborhood. The continuous-kernel compactness criterion uses Mathlib�
 Arzelà–Ascoli theorem. Fredholm compatibility uses TauCeti's index theorem for compact
 perturbations of the identity. Over `RCLike 𝕜` an integral operator on `C(X, 𝕜)` is given as a
 continuous linear map `A` together with the formula `A f x = ∫ K x y * f y ∂μ`.
+The Nyström proof applies Banach–Steinhaus to the quadrature functionals and
+Arzelà–Ascoli to the resulting integral operators.
 
 ## Main definitions
 
@@ -396,19 +400,6 @@ theorem exists_projection_secondKind_bounds {𝕜 X : Type*} [RCLike 𝕜]
     have hyy : Dn n y' = Dn n y := hy'.2.1.trans hy.symm
     simpa only [← hUeq, ContinuousLinearEquiv.coe_coe] using hyy
 
-/-- The Fredholm alternative turns injectivity of a second-kind operator
-into invertibility when its kernel operator is compact. -/
-private theorem isUnit_one_sub_of_injective {𝕜 X : Type*} [RCLike 𝕜]
-    [NormedAddCommGroup X] [NormedSpace 𝕜 X] [CompleteSpace X]
-    (A : X →L[𝕜] X) (hA : IsCompactOperator A)
-    (hinj : Function.Injective (fun x ↦ x - A x)) : IsUnit (1 - A) := by
-  rcases hA.hasEigenvalue_or_mem_resolventSet (one_ne_zero : (1 : 𝕜) ≠ 0) with he | hr
-  · obtain ⟨x, hx, hxn⟩ := (Submodule.ne_bot_iff _).mp (Module.End.hasEigenvalue_iff.mp he)
-    have hAx : A x = x := by
-      simpa only [ContinuousLinearMap.coe_coe, one_smul] using Module.End.mem_eigenspace_iff.mp hx
-    exact (hxn (hinj (by simp only [hAx, sub_self, map_zero]))).elim
-  · simpa only [spectrum.mem_resolventSet_iff, map_one] using hr
-
 /-- Strong convergence controls the images of a convergent sequence under a norm-bounded
 family of operators. -/
 theorem tendsto_apply_of_tendsto_strong_of_norm_le {ι 𝕜 X Y : Type*}
@@ -481,7 +472,8 @@ theorem eventually_secondKind_boundedInverse {𝕜 X : Type*}
     ∃ C ≥ (0 : ℝ), ∀ᶠ n in atTop, ∃ U : X ≃L[𝕜] X,
       (U : X →L[𝕜] X) = 1 - B n ∧ ‖(U.symm : X →L[𝕜] X)‖ ≤ C := by
   obtain ⟨K, hK, hcollect⟩ := hcollect
-  have hlimUnit := isUnit_one_sub_of_injective A hA hinj
+  -- The compact-operator Fredholm alternative turns injectivity into invertibility.
+  have hlimUnit := isUnit_one_sub_of_isCompactOperator_of_injective A hA hinj
   have hlimInj := (ContinuousLinearMap.isUnit_iff_bijective.mp hlimUnit).injective
   obtain ⟨c, hc, hevent⟩ :=
     eventually_secondKind_unit_norm_lower_bound A B hlimInj hK hcollect hstrong
@@ -512,7 +504,7 @@ theorem eventually_secondKind_boundedInverse {𝕜 X : Type*}
     rw [hD, norm_zero] at h0
     exact sub_eq_zero.mp (norm_eq_zero.mp (le_antisymm (nonpos_of_mul_nonpos_right h0 hc)
       (norm_nonneg _)))
-  obtain ⟨w, hw⟩ := isUnit_one_sub_of_injective (B n) hB hinj'
+  obtain ⟨w, hw⟩ := isUnit_one_sub_of_isCompactOperator_of_injective (B n) hB hinj'
   let U := ContinuousLinearEquiv.unitsEquiv 𝕜 X w
   refine ⟨U, hw, (U.symm : X →L[𝕜] X).opNorm_le_bound (inv_nonneg.mpr hc.le) fun x ↦ ?_⟩
   have hUeq : (U : X →L[𝕜] X) = D := hw
@@ -521,6 +513,148 @@ theorem eventually_secondKind_boundedInverse {𝕜 X : Type*}
   have hdiv : ‖U.symm x‖ ≤ ‖x‖ / c := (le_div_iff₀ hc).2 (by
     simpa only [mul_comm c] using hx)
   simpa only [ContinuousLinearEquiv.coe_coe, div_eq_inv_mul] using hdiv
+
+/-- Quadrature of a continuous kernel section against a continuous function. -/
+private def nystromOperator {𝕜 X : Type*} [RCLike 𝕜] [TopologicalSpace X]
+    (K : C(X × X, 𝕜)) {n : ℕ} (x : Fin n → X) (w : Fin n → ℝ) :
+    C(X, 𝕜) →L[𝕜] C(X, 𝕜) :=
+  ∑ i, (ContinuousMap.evalCLM 𝕜 (x i)).smulRight
+    ((w i : 𝕜) • K.comp ⟨fun y ↦ (y, x i), by fun_prop⟩)
+
+private theorem nystromOperator_apply {𝕜 X : Type*} [RCLike 𝕜] [TopologicalSpace X]
+    (K : C(X × X, 𝕜)) {n : ℕ} (x : Fin n → X) (w : Fin n → ℝ)
+    (g : C(X, 𝕜)) (y : X) :
+    nystromOperator K x w g y = ∑ i, (w i : 𝕜) * K (y, x i) * g (x i) := by
+  simp only [nystromOperator, sum_apply, ContinuousLinearMap.smulRight_apply,
+    ContinuousMap.sum_apply, ContinuousMap.smul_apply, ContinuousMap.comp_apply,
+    ContinuousMap.coe_mk, smul_eq_mul]
+  exact Finset.sum_congr rfl fun i _ ↦ mul_comm _ _
+
+/-- Bounded quadrature functionals preserve the common modulus of continuity of the kernel
+sections, up to scaling by the norm of the input function. -/
+private theorem nystromOperator_uniformEquicontinuous {𝕜 X : Type*}
+    [RCLike 𝕜] [MetricSpace X] [CompactSpace X]
+    (K : C(X × X, 𝕜)) (L : ℕ → C(X, 𝕜) →L[𝕜] 𝕜)
+    {M : ℝ} (hM : 0 ≤ M) (hL : ∀ n, ‖L n‖ ≤ M) {R : ℝ} (hR : 0 ≤ R) :
+    UniformEquicontinuous (fun t : ℕ × Metric.closedBall (0 : C(X, 𝕜)) R ↦
+      fun y ↦ L t.1 (K.curry y * t.2.val)) := by
+  rw [Metric.uniformEquicontinuous_iff]
+  intro ε hε
+  obtain ⟨δ, hδ, hK⟩ := Metric.uniformContinuous_iff.mp
+    (CompactSpace.uniformContinuous_of_continuous K.curry.continuous)
+      (ε / (M * R + 1)) (div_pos hε (by positivity))
+  refine ⟨δ, hδ, fun y z hyz t ↦ ?_⟩
+  have ht : ‖t.2.val‖ ≤ R := by
+    simpa only [Metric.mem_closedBall, dist_zero_right] using t.2.property
+  rw [dist_eq_norm, ← map_sub, ← sub_mul]
+  calc
+    _ ≤ ‖L t.1‖ * ‖(K.curry y - K.curry z) * t.2.val‖ := (L t.1).le_opNorm _
+    _ ≤ M * (‖K.curry y - K.curry z‖ * R) := by
+      apply (mul_le_mul_of_nonneg_left (norm_mul_le _ _) (norm_nonneg _)).trans
+      exact mul_le_mul (hL _) (mul_le_mul_of_nonneg_left ht (norm_nonneg _)) (by positivity) hM
+    _ = (M * R) * dist (K.curry y) (K.curry z) := by rw [dist_eq_norm]; ring
+    _ ≤ (M * R) * (ε / (M * R + 1)) :=
+      mul_le_mul_of_nonneg_left (hK hyz).le (mul_nonneg hM hR)
+    _ < ε := by
+      rw [← mul_div_assoc, div_lt_iff₀ (by positivity : 0 < M * R + 1), mul_add,
+        mul_one, mul_comm ε]
+      linarith
+
+/-- Continuous-kernel Nyström operators associated with bounded quadrature functionals
+are collectively compact by Arzelà–Ascoli. -/
+private theorem nystromOperator_collectivelyCompact {𝕜 X : Type*} [RCLike 𝕜]
+    [MetricSpace X] [CompactSpace X] (K : C(X × X, 𝕜))
+    (B : ℕ → C(X, 𝕜) →L[𝕜] C(X, 𝕜)) (L : ℕ → C(X, 𝕜) →L[𝕜] 𝕜)
+    {M : ℝ} (hM : 0 ≤ M) (hL : ∀ n, ‖L n‖ ≤ M)
+    (hB : ∀ n g y, B n g y = L n (K.curry y * g)) :
+    ∃ S : Set C(X, 𝕜), IsCompact S ∧ ∀ n, B n '' Metric.closedBall 0 1 ⊆ S := by
+  let e := ContinuousMap.isometryEquivBoundedOfCompact X 𝕜
+  let F : ℕ × Metric.closedBall (0 : C(X, 𝕜)) 1 → BoundedContinuousFunction X 𝕜 :=
+    fun t ↦ e (B t.1 t.2.val)
+  have hF (t : ℕ × Metric.closedBall (0 : C(X, 𝕜)) 1) (y : X) :
+      F t y = L t.1 (K.curry y * t.2.val) := by
+    simpa only [F, e, ContinuousMap.isometryEquivBoundedOfCompact_apply,
+      BoundedContinuousFunction.mkOfCompact_apply] using hB t.1 t.2.val y
+  have heq : UniformEquicontinuous (fun t y ↦ F t y) := by
+    simp only [hF]
+    exact nystromOperator_uniformEquicontinuous K L hM hL zero_le_one
+  have hK (y : X) : ‖K.curry y‖ ≤ ‖K‖ :=
+    (ContinuousMap.norm_le _ (norm_nonneg _)).mpr fun z ↦ K.norm_coe_le_norm (y, z)
+  have heq' : UniformEquicontinuous (fun g : range F ↦ (g.val : X → 𝕜)) := by
+    rw [Metric.uniformEquicontinuous_iff] at heq ⊢
+    intro ε hε
+    obtain ⟨δ, hδ, h⟩ := heq ε hε
+    refine ⟨δ, hδ, fun y z hyz g ↦ ?_⟩
+    obtain ⟨t, ht⟩ := g.property
+    exact ht ▸ h y z hyz t
+  have hcompact := BoundedContinuousFunction.arzela_ascoli
+    (Metric.closedBall (0 : 𝕜) (M * ‖K‖)) (isCompact_closedBall _ _) (range F) (by
+      rintro _ y ⟨t, rfl⟩
+      have ht : ‖t.2.val‖ ≤ 1 := by
+        simpa only [Metric.mem_closedBall, dist_zero_right] using t.2.property
+      rw [Metric.mem_closedBall, dist_zero_right, hF]
+      exact ((L t.1).le_opNorm _).trans (mul_le_mul (hL _)
+        ((norm_mul_le _ _).trans ((mul_le_of_le_one_right (norm_nonneg _) ht).trans (hK _)))
+        (norm_nonneg _) hM))
+    heq'.equicontinuous
+  refine ⟨e.symm '' closure (range F), hcompact.image e.symm.isometry.continuous, fun n ↦ ?_⟩
+  rintro _ ⟨g, hg, rfl⟩
+  exact ⟨F (n, ⟨g, hg⟩), subset_closure (mem_range_self _), e.symm_apply_apply _⟩
+
+/-- Uniform equicontinuity upgrades pointwise convergence of Nyström operators
+to convergence in the supremum norm. -/
+private theorem nystromOperator_tendsto {𝕜 X : Type*} [RCLike 𝕜]
+    [MetricSpace X] [CompactSpace X] (K : C(X × X, 𝕜))
+    (A : C(X, 𝕜) →L[𝕜] C(X, 𝕜))
+    (B : ℕ → C(X, 𝕜) →L[𝕜] C(X, 𝕜)) (L : ℕ → C(X, 𝕜) →L[𝕜] 𝕜)
+    {M : ℝ} (hM : 0 ≤ M) (hL : ∀ n, ‖L n‖ ≤ M)
+    (hB : ∀ n g y, B n g y = L n (K.curry y * g))
+    (hpoint : ∀ g y, Tendsto (fun n ↦ L n (K.curry y * g)) atTop (𝓝 (A g y))) :
+    ∀ g, Tendsto (fun n ↦ B n g) atTop (𝓝 (A g)) := by
+  intro g
+  have hg : g ∈ Metric.closedBall (0 : C(X, 𝕜)) ‖g‖ := by
+    simp only [Metric.mem_closedBall, dist_zero_right, le_refl]
+  have heq : Equicontinuous (fun n y ↦ B n g y) := by
+    simp only [hB]
+    exact (nystromOperator_uniformEquicontinuous K L hM hL (norm_nonneg g)).equicontinuous.comp
+      (fun n ↦ (n, ⟨g, hg⟩))
+  apply ContinuousMap.tendsto_iff_tendstoUniformly.mpr
+  apply UniformFun.tendsto_iff_tendstoUniformly.mp
+    ((heq.tendsto_uniformFun_iff_pi atTop (A g)).mpr (tendsto_pi_nhds.mpr ?_))
+  simpa only [hB] using hpoint g
+
+/-- An eventually uniformly bounded family of inverse second-kind operators yields
+convergence for the fixed right-hand side. -/
+private theorem exists_eventually_eq_of_secondKind {𝕜 E : Type*}
+    [RCLike 𝕜] [NormedAddCommGroup E] [NormedSpace 𝕜 E]
+    (A : E →L[𝕜] E) (B : ℕ → E →L[𝕜] E) (f φ : E) (hφ : φ - A φ = f)
+    (hstrong : Tendsto (fun n ↦ B n φ) atTop (𝓝 (A φ)))
+    {C : ℝ}
+    (hU : ∀ᶠ n in atTop, ∃ U : E ≃L[𝕜] E,
+      (U : E →L[𝕜] E) = 1 - B n ∧ ‖(U.symm : E →L[𝕜] E)‖ ≤ C) :
+    ∃ φₕ : ℕ → E, Tendsto φₕ atTop (𝓝 φ) ∧ ∀ᶠ n in atTop, φₕ n - B n (φₕ n) = f := by
+  obtain ⟨N, hN⟩ := eventually_atTop.mp hU
+  choose U hUeq hUnorm using hN
+  let φₕ (n : ℕ) := if h : N ≤ n then (U n h).symm f else φ
+  have heq (n : ℕ) (hn : N ≤ n) (y : E) : U n hn y = y - B n y := by
+    have h := congrArg (fun D : E →L[𝕜] E ↦ D y) (hUeq n hn)
+    exact h
+  have hsolve (n : ℕ) (hn : N ≤ n) : φₕ n - B n (φₕ n) = f := by
+    rw [← heq n hn, show φₕ n = (U n hn).symm f by simp only [φₕ, dite_eq_left hn],
+      (U n hn).apply_symm_apply]
+  refine ⟨φₕ, ?_, eventually_atTop.mpr ⟨N, hsolve⟩⟩
+  apply tendsto_iff_norm_sub_tendsto_zero.mpr
+  have herr : Tendsto (fun n ↦ C * ‖B n φ - A φ‖) atTop (𝓝 (0 : ℝ)) := by
+    simpa only [mul_zero] using
+      (tendsto_iff_norm_sub_tendsto_zero.mp hstrong).const_mul C
+  refine squeeze_zero' (Eventually.of_forall fun _ ↦ norm_nonneg _) ?_ herr
+  filter_upwards [eventually_ge_atTop N] with n hn
+  have hdiff : U n hn (φₕ n - φ) = B n φ - A φ := by
+    rw [map_sub, heq n hn, hsolve n hn, heq n hn, ← hφ]
+    abel
+  rw [← (U n hn).symm_apply_apply (φₕ n - φ), hdiff]
+  exact (((U n hn).symm : E →L[𝕜] E).le_opNorm _).trans
+    (mul_le_mul_of_nonneg_right (hUnorm n hn) (norm_nonneg _))
 
 /-- **Gap 21.8.** The Nyström nodal solves reconstruct continuous solutions and
 converge uniformly when the quadratures converge on continuous test functions. -/
@@ -536,7 +670,52 @@ theorem exists_nystrom_convergence {𝕜 X : Type*} [RCLike 𝕜] [MetricSpace X
       ∃! c : Fin n → 𝕜, (∀ i, c i = f (x n i) +
         ∑ j, (w n j : 𝕜) * K (x n i, x n j) * c j) ∧
         ∀ y, φₕ n y = f y + ∑ j, (w n j : 𝕜) * K (y, x n j) * c j := by
-  sorry
+  obtain ⟨A, hA⟩ := exists_continuousKernel_operator μ K
+  let B (n : ℕ) := nystromOperator K (x n) (w n)
+  let L (n : ℕ) : C(X, 𝕜) →L[𝕜] 𝕜 :=
+    ∑ i : Fin n, (w n i : 𝕜) • ContinuousMap.evalCLM 𝕜 (x n i)
+  have hL (n : ℕ) (g : C(X, 𝕜)) : L n g = ∑ i, (w n i : 𝕜) * g (x n i) := by
+    simp only [L, sum_apply, smul_apply,
+      ContinuousMap.evalCLM_apply, smul_eq_mul]
+  -- Convergence on each test function gives a common bound in the operator norm.
+  obtain ⟨M, hM⟩ := banach_steinhaus (g := L) fun g ↦ by
+    obtain ⟨M, hM⟩ := (hq g).norm.bddAbove_range
+    exact ⟨M, fun n ↦ by simpa only [hL] using hM (mem_range_self n)⟩
+  have hM0 := (norm_nonneg (L 0)).trans (hM 0)
+  have hB (n : ℕ) (g : C(X, 𝕜)) (y : X) :
+      B n g y = L n (K.curry y * g) := by
+    rw [nystromOperator_apply, hL]
+    simp only [ContinuousMap.mul_apply, ContinuousMap.curry_apply, mul_assoc]
+  have hpoint (g : C(X, 𝕜)) (y : X) :
+      Tendsto (fun n ↦ L n (K.curry y * g)) atTop (𝓝 (A g y)) := by
+    simpa only [hL, hA, ContinuousMap.mul_apply, ContinuousMap.curry_apply]
+      using hq (K.curry y * g)
+  have hK := isCompactOperator_of_continuousKernel μ K A hA
+  have hinj : Function.Injective fun ψ ↦ ψ - A ψ := by
+    intro ψ χ h
+    apply sub_eq_zero.mp
+    apply huniq
+    intro y
+    rw [← hA, map_sub]
+    exact congrArg (fun g : C(X, 𝕜) ↦ g y) (sub_eq_sub_iff_sub_eq_sub.mp h)
+  have hφ' : φ - A φ = f := by
+    ext y
+    rw [ContinuousMap.sub_apply, hA, sub_eq_iff_eq_add]
+    exact hφ y
+  have hstrong := nystromOperator_tendsto K A B L hM0 hM hB hpoint
+  obtain ⟨C, -, hU⟩ := eventually_secondKind_boundedInverse A B hK hinj
+    (nystromOperator_collectivelyCompact K B L hM0 hM hB) hstrong
+  obtain ⟨φₕ, hlim, hsolve⟩ := exists_eventually_eq_of_secondKind A B f φ hφ' (hstrong φ) hU
+  refine ⟨φₕ, hlim, ?_⟩
+  filter_upwards [hsolve] with n hn
+  have heq (y : X) : φₕ n y = f y + ∑ j, (w n j : 𝕜) * K (y, x n j) * φₕ n (x n j) := by
+    have h := congrArg (fun g : C(X, 𝕜) ↦ g y) hn
+    rw [ContinuousMap.sub_apply, sub_eq_iff_eq_add, nystromOperator_apply] at h
+    exact h
+  refine ⟨fun i ↦ φₕ n (x n i), ⟨fun i ↦ heq _, heq⟩, fun c hc ↦ ?_⟩
+  funext i
+  exact (hc.1 i).trans (hc.2 (x n i)).symm
+
 
 /-- **Gap 21.9.** Continuous Volterra kernels have resolvents and give unique
 continuous second-kind solutions on the time interval. -/

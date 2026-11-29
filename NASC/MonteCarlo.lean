@@ -8,6 +8,8 @@ public import Mathlib.Probability.Distributions.Gaussian.Real
 public import Mathlib.Probability.IdentDistrib
 public import Mathlib.Probability.Independence.Basic
 
+import Mathlib.Probability.CentralLimitTheorem
+import Mathlib.Probability.StrongLaw
 
 /-!
 # Monte Carlo and quasi-Monte Carlo
@@ -15,6 +17,8 @@ public import Mathlib.Probability.Independence.Basic
 Studentized estimation, importance sampling, detailed balance, discrepancy,
 component-by-component lattice selection and multilevel work estimates. The importance
 sampling bound uses Mathlib's Hölder inequality for extended nonnegative integrals.
+Studentized interval coverage uses Mathlib's strong law, central limit theorem, Slutsky's
+theorem and the continuity-set part of the portmanteau theorem.
 
 ## Main definitions
 
@@ -64,10 +68,170 @@ theorem sampleVariance_def {Ω : Type*} (Z : ℕ → Ω → ℝ) (n : ℕ) (ω :
     sampleVariance Z n ω = (∑ k ∈ Finset.range n, (Z k ω - sampleMean Z n ω) ^ 2) / (n - 1) :=
   (rfl)
 
+/-- Expanding the empirical variance expresses it in terms of the two sample moments. -/
+private theorem sampleVariance_eq_sampleMoments {Ω : Type*} (Z : ℕ → Ω → ℝ) (n : ℕ) (x : Ω) :
+    sampleVariance Z (n + 2) x = (((n : ℝ) + 2) / ((n : ℝ) + 1)) *
+      (sampleMean (fun k ω ↦ Z k ω ^ 2) (n + 2) x - sampleMean Z (n + 2) x ^ 2) := by
+  let m := sampleMean Z (n + 2) x
+  let a := ∑ k ∈ Finset.range (n + 2), Z k x
+  let b := ∑ k ∈ Finset.range (n + 2), Z k x ^ 2
+  have hN : 0 < (n : ℝ) + 2 := by positivity
+  have hm : m * ((n : ℝ) + 2) = a := by
+    simp only [m, sampleMean_def, Nat.cast_add, Nat.cast_ofNat, a]
+    exact div_mul_cancel₀ _ hN.ne'
+  have hexp : ∑ k ∈ Finset.range (n + 2), (Z k x - m) ^ 2 = b - ((n : ℝ) + 2) * m ^ 2 := by
+    simp_rw [sub_sq, Finset.sum_add_distrib, Finset.sum_sub_distrib, mul_assoc, ← Finset.mul_sum,
+      ← Finset.sum_mul, Finset.sum_const, Finset.card_range, nsmul_eq_mul, Nat.cast_add,
+      Nat.cast_ofNat]
+    change b - 2 * (a * m) + ((n : ℝ) + 2) * m ^ 2 = _
+    rw [← hm]
+    ring
+  rw [sampleVariance_def]
+  change (∑ k ∈ Finset.range (n + 2), (Z k x - m) ^ 2) / ((↑(n + 2) : ℝ) - 1) =
+    _ * (b / (↑(n + 2) : ℝ) - m ^ 2)
+  rw [hexp, Nat.cast_add, Nat.cast_ofNat]
+  rw [show (n : ℝ) + 2 - 1 = (n : ℝ) + 1 by ring, div_mul_eq_mul_div₀]
+  congr 1
+  field_simp [hN.ne']
+
+/-- The two strong laws for the first and second sample moments give variance consistency. -/
+private theorem ae_tendsto_sampleVariance {Ω : Type*} [MeasurableSpace Ω]
+    {P : Measure Ω} [IsProbabilityMeasure P] {Z : ℕ → Ω → ℝ} (hind : iIndepFun Z P)
+    (hlaw : ∀ n, IdentDistrib (Z n) (Z 0) P P) (hZ : MemLp (Z 0) 2 P) :
+    ∀ᵐ x ∂P, Tendsto (fun n ↦ sampleVariance Z (n + 2) x) atTop
+      (𝓝 (variance (Z 0) P)) := by
+  let W (n : ℕ) (x : Ω) := Z n x ^ 2
+  have hZi : Integrable (Z 0) P := memLp_one_iff_integrable.mp (hZ.mono_exponent (by norm_num))
+  have hm : ∀ᵐ x ∂P, Tendsto (fun n ↦ sampleMean Z (n + 2) x) atTop (𝓝 (∫ x, Z 0 x ∂P)) := by
+    filter_upwards [strong_law_ae Z hZi (fun _ _ h ↦ hind.indepFun h) hlaw] with x hx
+    simpa only [Function.comp_def, sampleMean_def, smul_eq_mul, inv_mul_eq_div]
+      using hx.comp (tendsto_add_atTop_nat 2)
+  have hW : iIndepFun W P := hind.comp (fun _ (z : ℝ) ↦ z ^ 2) (by fun_prop)
+  have hWlaw (n : ℕ) : IdentDistrib (W n) (W 0) P P :=
+    (hlaw n).comp (u := fun z : ℝ ↦ z ^ 2) (by fun_prop)
+  have hmsq : ∀ᵐ x ∂P, Tendsto (fun n ↦ sampleMean W (n + 2) x) atTop (𝓝 (∫ x, W 0 x ∂P)) := by
+    filter_upwards [strong_law_ae W hZ.integrable_sq (fun _ _ h ↦ hW.indepFun h) hWlaw] with x hx
+    simpa only [Function.comp_def, sampleMean_def, smul_eq_mul, inv_mul_eq_div]
+      using hx.comp (tendsto_add_atTop_nat 2)
+  have hfactor : Tendsto (fun n : ℕ ↦ ((n : ℝ) + 2) / ((n : ℝ) + 1)) atTop (𝓝 1) := by
+    have h : Tendsto (fun n : ℕ ↦ ((n : ℝ) + 1)⁻¹) atTop (𝓝 0) := by
+      simpa only [Function.comp_def, Nat.cast_add, Nat.cast_one] using
+        (tendsto_inv_atTop_zero (𝕜 := ℝ)).comp
+          (tendsto_natCast_atTop_atTop.comp (tendsto_add_atTop_nat 1))
+    have he (n : ℕ) : ((n : ℝ) + 2) / ((n : ℝ) + 1) = 1 + ((n : ℝ) + 1)⁻¹ := by
+      have hp : 0 < (n : ℝ) + 1 := by positivity
+      field_simp [hp.ne']
+      ring
+    simpa only [he, add_zero] using h.const_add 1
+  filter_upwards [hm, hmsq] with x hmean hm2
+  rw [variance_eq_sub hZ]
+  simpa only [sampleVariance_eq_sampleMoments, W, Pi.pow_apply, one_mul] using
+    hfactor.mul (hm2.sub (hmean.pow 2))
+
+/-- A continuous test on the joint mean/variance limit expresses studentized coverage
+as the mass of a half-line. -/
+private theorem tendsto_sampleMean_coverage_of_distribution {Ω : Type*} [MeasurableSpace Ω]
+    {P : Measure Ω} [IsProbabilityMeasure P] {Z : ℕ → Ω → ℝ} {μ v q : ℝ}
+    (hv : 0 < v)
+    (hU : TendstoInDistribution (fun (n : ℕ) ω ↦
+      (Real.sqrt ((n : ℝ) + 2) / Real.sqrt v) * (sampleMean Z (n + 2) ω - μ)) atTop
+      (id : ℝ → ℝ) (fun _ ↦ P) (gaussianReal 0 1))
+    (hV : TendstoInMeasure P (fun n ω ↦ sampleVariance Z (n + 2) ω) atTop (fun _ ↦ v))
+    (hVm : ∀ n : ℕ, AEMeasurable (sampleVariance Z (n + 2)) P) :
+    Tendsto (fun n : ℕ ↦ P {x | |sampleMean Z (n + 2) x - μ| ≤
+      q * Real.sqrt (sampleVariance Z (n + 2) x / ((n : ℝ) + 2))})
+      atTop (𝓝 (gaussianReal 0 1 (Icc (-q) q))) := by
+  let G := gaussianReal 0 1
+  let F (p : ℝ × ℝ) := |p.1| - q * Real.sqrt (p.2 / v)
+  have hF : Continuous F := by fun_prop
+  have hdist := hU.continuous_comp_prodMk_of_tendstoInMeasure_const hF hV hVm
+  let W (x : ℝ) := F (x, v)
+  have hW (x : ℝ) : W x = |x| - q := by simp [W, F, hv.ne']
+  have hb : (G.map W) (frontier (Iic (0 : ℝ))) = 0 := by
+    apply measure_mono_null (frontier_Iic_subset 0)
+    rw [Measure.map_apply (by fun_prop : Measurable W) (measurableSet_singleton 0)]
+    apply measure_mono_null (t := ({-q} : Set ℝ) ∪ {q})
+    · intro x hx
+      have he : W x = 0 := hx
+      rw [hW, sub_eq_zero] at he
+      rcases le_total 0 x with hx₀ | hx₀
+      · exact Or.inr ((abs_of_nonneg hx₀).symm.trans he)
+      · exact Or.inl (neg_eq_iff_eq_neg.mp ((abs_of_nonpos hx₀).symm.trans he))
+    · exact gaussianReal_absolutelyContinuous 0 one_ne_zero (measure_union_null (by simp) (by simp))
+  have hlim := ProbabilityMeasure.tendsto_measure_of_null_frontier_of_tendsto' hdist.tendsto hb
+  have hlimset : (G.map W) (Iic 0) = G (Icc (-q) q) := by
+    rw [Measure.map_apply (by fun_prop : Measurable W) measurableSet_Iic]
+    congr 1
+    ext x
+    simp only [mem_preimage, mem_Iic, hW, sub_nonpos, abs_le, mem_Icc]
+  change Tendsto (fun n : ℕ ↦ (P.map (fun ω ↦ F
+    (Real.sqrt ((n : ℝ) + 2) / Real.sqrt v * (sampleMean Z (n + 2) ω - μ),
+      sampleVariance Z (n + 2) ω))) (Iic 0)) atTop (𝓝 ((G.map W) (Iic 0))) at hlim
+  rw [hlimset] at hlim
+  refine hlim.congr' (Eventually.of_forall fun n ↦ ?_)
+  rw [Measure.map_apply_of_aemeasurable (hdist.forall_aemeasurable n) measurableSet_Iic]
+  congr 1
+  ext ω
+  simp only [mem_preimage, mem_Iic, mem_ofPred_eq, F, sub_nonpos]
+  have hN : 0 < (n : ℝ) + 2 := by positivity
+  have hmult : 0 < Real.sqrt ((n : ℝ) + 2) / Real.sqrt v := by positivity
+  have hnon : 0 ≤ sampleVariance Z (n + 2) ω := by
+    rw [sampleVariance_def, Nat.cast_add, Nat.cast_ofNat]
+    exact div_nonneg (Finset.sum_nonneg fun _ _ ↦ sq_nonneg _)
+      (by linarith only [Nat.cast_nonneg (α := ℝ) n])
+  rw [abs_mul, abs_of_pos hmult]
+  have he : Real.sqrt ((n : ℝ) + 2) / Real.sqrt v *
+      (q * Real.sqrt (sampleVariance Z (n + 2) ω / ((n : ℝ) + 2))) =
+      q * Real.sqrt (sampleVariance Z (n + 2) ω / v) := by
+    rw [Real.sqrt_div hnon, Real.sqrt_div hnon]
+    field_simp [Real.sqrt_ne_zero'.mpr hN, Real.sqrt_ne_zero'.mpr hv]
+  rw [← he, mul_le_mul_iff_right₀ hmult]
+
+/-- The central limit theorem on centered, normalized observations gives the sample mean limit
+at sample sizes at least two. -/
+private theorem tendstoInDistribution_sampleMean {Ω : Type*} [MeasurableSpace Ω]
+    {P : Measure Ω} [IsProbabilityMeasure P] {Z : ℕ → Ω → ℝ} (hind : iIndepFun Z P)
+    (hlaw : ∀ n, IdentDistrib (Z n) (Z 0) P P) (hZ : MemLp (Z 0) 2 P)
+    {v : ℝ} (hv : 0 < v) (hvZ : v = variance (Z 0) P) :
+    TendstoInDistribution (fun (n : ℕ) ω ↦
+      (Real.sqrt ((n : ℝ) + 2) / Real.sqrt v) * (sampleMean Z (n + 2) ω - ∫ x, Z 0 x ∂P))
+      atTop (id : ℝ → ℝ) (fun _ ↦ P) (gaussianReal 0 1) := by
+  let μ := ∫ x, Z 0 x ∂P
+  let W (n : ℕ) (x : Ω) := (Z n x - μ) / Real.sqrt v
+  have hZi : Integrable (Z 0) P := memLp_one_iff_integrable.mp (hZ.mono_exponent (by norm_num))
+  have h0 : ∫ x, W 0 x ∂P = 0 := by
+    rw [show (fun x ↦ W 0 x) = (fun x ↦ (Z 0 x - μ) / Real.sqrt v) by rfl,
+      integral_div, integral_sub hZi (integrable_const _), integral_const]
+    simp [Measure.real, μ]
+  have h1 : ∫ x, (W 0 x) ^ 2 ∂P = 1 := by
+    simp only [W, div_pow, integral_div, Real.sq_sqrt hv.le]
+    have he : (∫ x, (Z 0 x - μ) ^ 2 ∂P) = v :=
+      ((variance_eq_integral hZ.aemeasurable).symm.trans hvZ.symm)
+    rw [he, div_self hv.ne']
+  have hW : iIndepFun W P := hind.comp (fun _ (x : ℝ) ↦ (x - μ) / Real.sqrt v) (by fun_prop)
+  have hWlaw (n : ℕ) : IdentDistrib (W n) (W 0) P P :=
+    (hlaw n).comp (u := fun x : ℝ ↦ (x - μ) / Real.sqrt v) (by fun_prop)
+  have hlim := tendstoInDistribution_inv_sqrt_mul_sum (HasLaw.id (μ := gaussianReal 0 1))
+    h0 h1 hW hWlaw
+  have conv (n : ℕ) (ω : Ω) :
+      (Real.sqrt ↑(n + 2))⁻¹ * ∑ k ∈ Finset.range (n + 2), W k ω =
+        (Real.sqrt ((n : ℝ) + 2) / Real.sqrt v) * (sampleMean Z (n + 2) ω - μ) := by
+    have hN : 0 < (n : ℝ) + 2 := by positivity
+    simp only [W, ← Finset.sum_div, Finset.sum_sub_distrib, Finset.sum_const, Finset.card_range,
+      nsmul_eq_mul, sampleMean_def, Nat.cast_add, Nat.cast_ofNat]
+    field_simp [Real.sqrt_ne_zero'.mpr hN, Real.sqrt_ne_zero'.mpr hv]
+    rw [Real.sq_sqrt hN.le]
+  refine ⟨fun n ↦ ?_, hlim.aemeasurable_limit, ?_⟩
+  · simpa only [conv] using hlim.forall_aemeasurable (n + 2)
+  · refine (hlim.tendsto.comp (tendsto_add_atTop_nat 2)).congr'
+      (Eventually.of_forall fun n ↦ ?_)
+    apply Subtype.ext
+    apply congrArg (fun g ↦ P.map g)
+    funext x
+    exact conv n x
+
 /-- **Gap 23.1.** The sample variance is strongly consistent, and the studentized
-normal interval has asymptotically correct coverage for positive variance. The proof route
-is Mathlib's strong law `ProbabilityTheory.strong_law_ae` and central limit theorem with
-Slutsky's lemma. -/
+normal interval has asymptotically correct coverage for positive variance. -/
 theorem sampleVariance_tendsto_and_coverage {Ω : Type*} [MeasurableSpace Ω]
     (P : Measure Ω) [IsProbabilityMeasure P] (Z : ℕ → Ω → ℝ) (hind : iIndepFun Z P)
     (hlaw : ∀ n, IdentDistrib (Z n) (Z 0) P P) (h₂ : Integrable (fun x ↦ Z 0 x ^ 2) P) :
@@ -78,7 +242,21 @@ theorem sampleVariance_tendsto_and_coverage {Ω : Type*} [MeasurableSpace Ω]
       (fun n : ℕ ↦ P {x | |sampleMean Z (n + 2) x - μ| ≤
         q * Real.sqrt (sampleVariance Z (n + 2) x / ((n : ℝ) + 2))})
       atTop (𝓝 (gaussianReal 0 1 (Icc (-q) q)))) := by
-  sorry
+  intro μ v
+  have hZ : MemLp (Z 0) 2 P :=
+    (memLp_two_iff_integrable_sq (hlaw 0).aemeasurable_fst.aestronglyMeasurable).mpr h₂
+  have hvZ : v = variance (Z 0) P := (variance_eq_integral (hlaw 0).aemeasurable_fst).symm
+  have hV : ∀ᵐ x ∂P, Tendsto (fun n ↦ sampleVariance Z (n + 2) x) atTop (𝓝 v) := by
+    rw [hvZ]
+    exact ae_tendsto_sampleVariance hind hlaw hZ
+  refine ⟨hV, fun hv q _ ↦ ?_⟩
+  have hZm (k : ℕ) : AEMeasurable (Z k) P := (hlaw k).aemeasurable_fst
+  have hVm (n : ℕ) : AEMeasurable (sampleVariance Z (n + 2)) P := by
+    unfold sampleVariance sampleMean
+    fun_prop
+  exact tendsto_sampleMean_coverage_of_distribution (μ := μ) (v := v) hv
+    (tendstoInDistribution_sampleMean hind hlaw hZ hv hvZ)
+    (tendstoInMeasure_of_tendsto_ae (fun n ↦ (hVm n).aestronglyMeasurable) hV) hVm
 
 /-- Change of measure preserves the first absolute moment of the weighted integrand,
 which bounds its second moment by Cauchy–Schwarz. -/

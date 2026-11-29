@@ -1,16 +1,18 @@
 module
 
-public import Mathlib.Analysis.Calculus.ContDiff.Defs
 public import Mathlib.LinearAlgebra.Lagrange
 public import Mathlib.MeasureTheory.Integral.IntervalIntegral.Basic
+public import NASC.InitialValueProblems.Multistep
 
-import Mathlib.Topology.MetricSpace.Contracting
+import Mathlib.Analysis.ODE.PicardLindelof
 
 /-!
-# One-step and multistep methods for initial value problems
+# One-step methods for initial value problems
 
-Euler polygons, variable-step convergence, Runge--Kutta stages and rooted trees, collocation,
-linear multistep order and stability. See section 14 of the gap catalogue.
+Euler polygons, variable-step convergence, Runge--Kutta stages and rooted trees, and collocation.
+See section 14 of the gap catalogue. The Euler polygon limit uses Mathlib's Picard–Lindelöf
+construction and mean-value estimate for Banach-valued curves. The multistep methods are
+re-exported from `NASC.InitialValueProblems.Multistep`.
 
 ## Main definitions
 
@@ -20,8 +22,6 @@ linear multistep order and stability. See section 14 of the gap catalogue.
   `orderedWeight`, the elementary weights `stageWeight`, `weight` and the elementary
   differential `differential`.
 * `NASC.RungeKuttaTableau.HasAutonomousOrder`: classical order on smooth autonomous problems.
-* `NASC.multistepPolynomial`, `NASC.IsZeroStable`, `NASC.MultistepHasOrder`,
-  `NASC.bdfPolynomial`: linear multistep methods.
 
 ## Main results
 
@@ -31,9 +31,6 @@ linear multistep order and stability. See section 14 of the gap catalogue.
   `NASC.RungeKuttaTableau.hasAutonomousOrder_of_simplifying`,
   `NASC.RungeKuttaTableau.hasAutonomousOrder_of_collocation`,
   `NASC.RungeKuttaTableau.exists_update_bSeries`.
-* `NASC.multistepHasOrder_iff_defect_isBigO`, `NASC.isZeroStable_iff_bounded_recurrence`,
-  `NASC.multistep_order_le_dahlquist` (first Dahlquist barrier),
-  `NASC.isZeroStable_bdfPolynomial_iff`.
 -/
 
 public section
@@ -43,7 +40,199 @@ noncomputable section
 namespace NASC
 
 open Set Filter Polynomial Asymptotics
-open scoped Matrix Topology Interval
+open scoped Matrix Topology Interval NNReal
+
+/-- A one-step error bound propagates across one nonnegative increment of the exponential
+comparison bound. The offset is the ratio of the local error coefficient to the growth rate. -/
+theorem step_error_le_exponential {e e' B a d a' : ℝ}
+    (hB : 0 ≤ B) (hd : 0 ≤ d) (he : e ≤ B * (Real.exp a - 1))
+    (hstep : e' ≤ (1 + d) * e + d * B) (ha' : a' = a + d) :
+    e' ≤ B * (Real.exp a' - 1) := by
+  have hrec : e' + B ≤ (1 + d) * (e + B) := by linarith only [hstep]
+  have hshift : e + B ≤ B * Real.exp a := by linarith only [he]
+  have hbound : e' + B ≤ B * Real.exp a' := calc
+    _ ≤ (1 + d) * (e + B) := hrec
+    _ ≤ (1 + d) * (B * Real.exp a) := mul_le_mul_of_nonneg_left hshift (by positivity)
+    _ ≤ Real.exp d * (B * Real.exp a) :=
+      mul_le_mul_of_nonneg_right (by simpa only [add_comm] using Real.add_one_le_exp d)
+        (mul_nonneg hB (Real.exp_pos _).le)
+    _ = _ := by rw [ha', Real.exp_add]; ring
+  linarith only [hbound]
+
+/-- Mathlib's Picard fixed point is an integral curve taking values in the Picard ball. -/
+private theorem exists_euler_limit_curve {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f : ℝ → E → E} {t₀ T : ℝ} {y₀ : E} {b M L : ℝ≥0}
+    (hT : t₀ ≤ T)
+    (hf : ContinuousOn (fun p : ℝ × E ↦ f p.1 p.2) (Icc t₀ T ×ˢ Metric.closedBall y₀ b))
+    (hbd : ∀ t ∈ Icc t₀ T, ∀ y ∈ Metric.closedBall y₀ b, ‖f t y‖ ≤ M)
+    (hLip : ∀ t ∈ Icc t₀ T, ∀ x ∈ Metric.closedBall y₀ b, ∀ y ∈ Metric.closedBall y₀ b,
+      ‖f t x - f t y‖ ≤ L * ‖x - y‖)
+    (hM : (M : ℝ) * (T - t₀) ≤ b) :
+    ∃ u : ℝ → E, u t₀ = y₀ ∧
+      (∀ t ∈ Icc t₀ T, u t ∈ Metric.closedBall y₀ b ∧
+        HasDerivWithinAt u (f t (u t)) (Icc t₀ T) t) := by
+  let t₀' : Icc t₀ T := ⟨t₀, le_rfl, hT⟩
+  have hpl : IsPicardLindelof f t₀' y₀ b 0 M L := {
+    lipschitzOnWith t ht := LipschitzOnWith.of_dist_le_mul fun x hx y hy ↦ by
+      simpa only [dist_eq_norm] using hLip t ht x hx y hy
+    continuousOn x hx := hf.comp (continuousOn_id.prodMk continuousOn_const) fun t ht ↦ ⟨ht, hx⟩
+    norm_le := hbd
+    mul_max_le := by
+      simpa only [t₀', sub_self, max_eq_left (sub_nonneg.mpr hT), NNReal.coe_zero, sub_zero]
+        using hM }
+  obtain ⟨α, hα⟩ := ODE.FunSpace.exists_isFixedPt_next hpl
+    (Metric.mem_closedBall_self (show (0 : ℝ) ≤ 0 by rfl))
+  have hmem (t : ℝ) : α.compProj t ∈ Metric.closedBall y₀ (b : ℝ) :=
+    α.compProj_mem_closedBall hpl.mul_max_le
+  refine ⟨α.compProj, ?_, fun t ht ↦ ⟨hmem t, ?_⟩⟩
+  · change α.compProj (t₀' : ℝ) = _
+    rw [ODE.FunSpace.compProj_val, ← hα, ODE.FunSpace.next_apply₀]
+  · apply (ODE.hasDerivWithinAt_picard_Icc t₀'.property hf α.continuous_compProj.continuousOn
+      (fun s _ ↦ hmem s) y₀ ht).congr_of_mem _ ht
+    intro s hs
+    nth_rw 1 [← hα]
+    rw [ODE.FunSpace.compProj_of_mem hs, ODE.FunSpace.next_apply]
+
+/-- Uniform continuity of the derivative along a compact solution interval gives an Euler
+defect of any prescribed linear size for sufficiently short steps. -/
+private theorem exists_euler_defect_le {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    {u F : ℝ → E} {t₀ T c : ℝ} (hc : 0 < c)
+    (hF : ContinuousOn F (Icc t₀ T))
+    (hu : ∀ s ∈ Icc t₀ T, HasDerivWithinAt u (F s) (Icc t₀ T) s) :
+    ∃ δ > 0, ∀ l ∈ Icc t₀ T, ∀ s ∈ Icc l T, s - l ≤ δ →
+      ‖u s - u l - (s - l) • F l‖ ≤ c * (s - l) := by
+  obtain ⟨d, hd, hunif⟩ := Metric.uniformContinuousOn_iff.mp
+    (isCompact_Icc.uniformContinuousOn_of_continuous hF) c hc
+  refine ⟨d / 2, by positivity, fun l hl s hs hds ↦ ?_⟩
+  let g (q : ℝ) := u q - (q - l) • F l
+  have hsub : Icc l s ⊆ Icc t₀ T := Icc_subset_Icc hl.1 hs.2
+  have hg (q : ℝ) (hq : q ∈ Icc l s) :
+      HasDerivWithinAt g (F q - F l) (Icc l s) q := by
+    have hlin : HasDerivAt (fun r : ℝ ↦ (r - l) • F l) (F l) q := by
+      simpa only [one_smul] using ((hasDerivAt_id' q).sub_const l).smul_const (F l)
+    exact ((hu q (hsub hq)).mono hsub).sub hlin.hasDerivWithinAt
+  have hnorm (q : ℝ) (hq : q ∈ Ico l s) : ‖F q - F l‖ ≤ c := by
+    have hq' := Ico_subset_Icc_self hq
+    have hdql : dist q l < d := by
+      rw [Real.dist_eq, abs_of_nonneg (sub_nonneg.mpr hq.1)]
+      linarith only [hq.2, hds, hd]
+    exact le_of_lt (by simpa only [dist_eq_norm] using hunif q (hsub hq') l hl hdql)
+  have hn := norm_image_sub_le_of_norm_deriv_le_segment' hg hnorm s ⟨hs.1, le_rfl⟩
+  dsimp only [g] at hn
+  rw [sub_self l, zero_smul, sub_zero, sub_right_comm] at hn
+  exact hn
+
+/-- An Euler step with defect bounded linearly by its width obeys the exponential error bound.
+The endpoint may lie inside a mesh interval, giving the same estimate for interpolation. -/
+private theorem eulerStep_error_le {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    {u : ℝ → E} {f : ℝ → E → E} {y : E} {l s t₀ L B : ℝ}
+    (hs : l ≤ s) (hL : 0 ≤ L) (hB : 0 ≤ B)
+    (hdef : ‖u s - u l - (s - l) • f l (u l)‖ ≤ (L * B) * (s - l))
+    (hLip : ‖f l (u l) - f l y‖ ≤ L * ‖u l - y‖)
+    (he : ‖u l - y‖ ≤ B * (Real.exp (L * (l - t₀)) - 1)) :
+    ‖u s - (y + (s - l) • f l y)‖ ≤ B * (Real.exp (L * (s - t₀)) - 1) := by
+  let d := s - l
+  let D := u s - u l - d • f l (u l)
+  let w := d • (f l (u l) - f l y)
+  have hdecomp : u s - (y + d • f l y) = (u l - y) + w + D := by
+    simp only [D, w, smul_sub]
+    abel
+  refine step_error_le_exponential hB (mul_nonneg hL (sub_nonneg.mpr hs)) he ?_ (by ring)
+  rw [hdecomp]
+  have hw : ‖w‖ ≤ d * (L * ‖u l - y‖) := by
+    simp only [w, d, norm_smul, Real.norm_of_nonneg (sub_nonneg.mpr hs)]
+    exact mul_le_mul_of_nonneg_left hLip (sub_nonneg.mpr hs)
+  calc
+    _ ≤ ‖u l - y‖ + ‖w‖ + ‖D‖ := (norm_add_le _ _).trans
+      (add_le_add_left (norm_add_le _ _) _)
+    _ ≤ ‖u l - y‖ + d * (L * ‖u l - y‖) + (L * B) * d :=
+      add_le_add (add_le_add_right hw _) hdef
+    _ = _ := by ring
+
+/-- The Euler mesh stays in the Picard ball when the field is bounded there. -/
+private theorem eulerMesh_mem_closedBall {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    {f : ℝ → E → E} {t₀ T b M : ℝ} {y₀ : E} {n : ℕ} {t : Fin (n + 1) → ℝ}
+    {y : Fin (n + 1) → E} (ht : Monotone t) (h₀ : t 0 = t₀) (hT : t (Fin.last n) = T)
+    (hy₀ : y 0 = y₀) (hM : 0 ≤ M) (hMb : M * (T - t₀) ≤ b)
+    (hbd : ∀ t ∈ Icc t₀ T, ∀ y ∈ Metric.closedBall y₀ b, ‖f t y‖ ≤ M)
+    (hy : ∀ i : Fin n, y i.succ = y i.castSucc + (t i.succ - t i.castSucc) •
+      f (t i.castSucc) (y i.castSucc)) :
+    ∀ i, y i ∈ Metric.closedBall y₀ b := by
+  have hm (i : Fin (n + 1)) : t i ∈ Icc t₀ T :=
+    ⟨h₀ ▸ ht (Fin.zero_le i), hT ▸ ht (Fin.le_last i)⟩
+  have hbound (i : Fin (n + 1)) : ‖y i - y₀‖ ≤ M * (t i - t₀) := by
+    refine Fin.induction ?_ (fun i ih ↦ ?_) i
+    · simp only [hy₀, h₀, sub_self, norm_zero, mul_zero, le_refl]
+    have hb : y i.castSucc ∈ Metric.closedBall y₀ b := by
+      rw [Metric.mem_closedBall, dist_eq_norm]
+      exact ih.trans ((mul_le_mul_of_nonneg_left (sub_le_sub_right (hm _).2 _) hM).trans hMb)
+    let d := t i.succ - t i.castSucc
+    have hd : 0 ≤ d := sub_nonneg.mpr (ht (Fin.castSucc_le_succ i))
+    rw [hy]
+    rw [add_sub_right_comm]
+    calc
+      _ ≤ ‖y i.castSucc - y₀‖ + ‖d • f (t i.castSucc) (y i.castSucc)‖ := norm_add_le _ _
+      _ ≤ M * (t i.castSucc - t₀) + d * M := by
+        rw [norm_smul, Real.norm_of_nonneg hd]
+        exact add_le_add ih (mul_le_mul_of_nonneg_left (hbd _ (hm _) _ hb) hd)
+      _ = _ := by dsimp only [d]; ring
+  intro i
+  rw [Metric.mem_closedBall, dist_eq_norm]
+  exact (hbound i).trans ((mul_le_mul_of_nonneg_left (sub_le_sub_right (hm i).2 _) hM).trans hMb)
+
+/-- The variable-step Euler polygons are uniformly close to an integral curve as the
+maximum step size tends to zero. -/
+private theorem eulerPolygon_approx_of_hasDerivWithinAt {E : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℝ E] {f : ℝ → E → E} {u : ℝ → E}
+    {t₀ T : ℝ} {y₀ : E} {b M L : ℝ}
+    (hM : 0 ≤ M) (hL : 0 < L) (hbM : M * (T - t₀) ≤ b)
+    (hf : ContinuousOn (fun p : ℝ × E ↦ f p.1 p.2) (Icc t₀ T ×ˢ Metric.closedBall y₀ b))
+    (hbd : ∀ t ∈ Icc t₀ T, ∀ y ∈ Metric.closedBall y₀ b, ‖f t y‖ ≤ M)
+    (hLip : ∀ t ∈ Icc t₀ T, ∀ x ∈ Metric.closedBall y₀ b,
+      ∀ y ∈ Metric.closedBall y₀ b, ‖f t x - f t y‖ ≤ L * ‖x - y‖)
+    (hu₀ : u t₀ = y₀) (hu : ∀ t ∈ Icc t₀ T, u t ∈ Metric.closedBall y₀ b ∧
+      HasDerivWithinAt u (f t (u t)) (Icc t₀ T) t) :
+    ∀ ε > (0 : ℝ), ∃ δ > (0 : ℝ), ∀ (n : ℕ) (t : Fin (n + 1) → ℝ)
+      (y : Fin (n + 1) → E), StrictMono t → t 0 = t₀ → t (Fin.last n) = T → y 0 = y₀ →
+      (∀ i : Fin n, t i.succ - t i.castSucc ≤ δ ∧
+        y i.succ = y i.castSucc + (t i.succ - t i.castSucc) • f (t i.castSucc) (y i.castSucc)) →
+      ∀ (i : Fin n) (s : ℝ), s ∈ Icc (t i.castSucc) (t i.succ) →
+        ‖u s - (y i.castSucc + (s - t i.castSucc) • f (t i.castSucc) (y i.castSucc))‖ ≤ ε := by
+  intro ε hε
+  let B := ε / Real.exp (L * (T - t₀))
+  have hB : 0 < B := div_pos hε (Real.exp_pos _)
+  have hder (t : ℝ) (ht : t ∈ Icc t₀ T) := (hu t ht).2
+  have hcont : ContinuousOn (fun t ↦ f t (u t)) (Icc t₀ T) :=
+    hf.comp (continuousOn_id.prodMk (HasDerivWithinAt.continuousOn hder))
+      (fun t ht ↦ ⟨ht, (hu t ht).1⟩)
+  obtain ⟨δ, hδ, hdef⟩ := exists_euler_defect_le (mul_pos hL hB) hcont hder
+  refine ⟨δ, hδ, fun n t y hstrict h₀ hlast hy₀ hmesh i s hs ↦ ?_⟩
+  have ht (j : Fin (n + 1)) : t j ∈ Icc t₀ T :=
+    ⟨h₀ ▸ hstrict.monotone (Fin.zero_le j), hlast ▸ hstrict.monotone (Fin.le_last j)⟩
+  have hball := eulerMesh_mem_closedBall hstrict.monotone h₀ hlast hy₀ hM hbM hbd
+    (fun j ↦ (hmesh j).2)
+  have he (j : Fin n) (q : ℝ) (hq : q ∈ Icc (t j.castSucc) (t j.succ))
+      (ih : ‖u (t j.castSucc) - y j.castSucc‖ ≤
+        B * (Real.exp (L * (t j.castSucc - t₀)) - 1)) :
+      ‖u q - (y j.castSucc + (q - t j.castSucc) • f (t j.castSucc) (y j.castSucc))‖ ≤
+        B * (Real.exp (L * (q - t₀)) - 1) :=
+    eulerStep_error_le hq.1 hL.le hB.le
+      (hdef _ (ht _) q ⟨hq.1, hq.2.trans (ht _).2⟩ (by linarith only [hq.2, (hmesh j).1]))
+      (hLip _ (ht _) _ (hu _ (ht _)).1 _ (hball _)) ih
+  have hgrid (j : Fin (n + 1)) :
+      ‖u (t j) - y j‖ ≤ B * (Real.exp (L * (t j - t₀)) - 1) := by
+    refine Fin.induction ?_ (fun j ih ↦ ?_) j
+    · simp only [h₀, hu₀, hy₀, sub_self, norm_zero, mul_zero, Real.exp_zero, le_refl]
+    rw [(hmesh j).2]
+    exact he j _ ⟨hstrict.monotone (Fin.castSucc_le_succ j), le_rfl⟩ ih
+  apply (he i _ hs (hgrid _)).trans
+  calc
+    _ ≤ B * Real.exp (L * (T - t₀)) := by
+      apply mul_le_mul_of_nonneg_left _ hB.le
+      apply (sub_le_self _ zero_le_one).trans
+      exact Real.exp_le_exp.mpr
+        (mul_le_mul_of_nonneg_left (sub_le_sub_right (hs.2.trans (ht _).2) _) hL.le)
+    _ = ε := div_mul_cancel₀ _ (Real.exp_ne_zero _)
 
 /-- **Gap 14.1.** Euler polygons converge uniformly on the certified Picard rectangle.
 An interpolant is described by its value at every point of each mesh interval. -/
@@ -66,24 +255,30 @@ theorem exists_eulerPolygon_uniform_limit {E : Type*}
           y i.succ = y i.castSucc + (t i.succ - t i.castSucc) • f (t i.castSucc) (y i.castSucc)) →
         ∀ (i : Fin n) (s : ℝ), s ∈ Icc (t i.castSucc) (t i.succ) →
           ‖u s - (y i.castSucc + (s - t i.castSucc) • f (t i.castSucc) (y i.castSucc))‖ ≤ ε := by
-  sorry
-
-/-- A one-step error bound propagates across one nonnegative increment of the exponential
-comparison bound. The offset is the ratio of the local error coefficient to the growth rate. -/
-theorem step_error_le_exponential {e e' B a d a' : ℝ}
-    (hB : 0 ≤ B) (hd : 0 ≤ d) (he : e ≤ B * (Real.exp a - 1))
-    (hstep : e' ≤ (1 + d) * e + d * B) (ha' : a' = a + d) :
-    e' ≤ B * (Real.exp a' - 1) := by
-  have hrec : e' + B ≤ (1 + d) * (e + B) := by linarith only [hstep]
-  have hshift : e + B ≤ B * Real.exp a := by linarith only [he]
-  have hbound : e' + B ≤ B * Real.exp a' := calc
-    _ ≤ (1 + d) * (e + B) := hrec
-    _ ≤ (1 + d) * (B * Real.exp a) := mul_le_mul_of_nonneg_left hshift (by positivity)
-    _ ≤ Real.exp d * (B * Real.exp a) :=
-      mul_le_mul_of_nonneg_right (by simpa only [add_comm] using Real.add_one_le_exp d)
-        (mul_nonneg hB (Real.exp_pos _).le)
-    _ = _ := by rw [ha', Real.exp_add]; ring
-  linarith only [hbound]
+  intro T
+  have hT : t₀ ≤ T := by
+    change t₀ ≤ t₀ + min a (b / M)
+    exact le_add_of_nonneg_right (le_min ha.le (by positivity))
+  have hT' : T ≤ t₀ + a := add_le_add_right (min_le_left _ _) _
+  have hbM : M * (T - t₀) ≤ b := by
+    change M * (t₀ + min a (b / M) - t₀) ≤ b
+    rw [add_sub_cancel_left]
+    exact (mul_le_mul_of_nonneg_left (min_le_right _ _) hM.le).trans_eq
+      (by field_simp)
+  let L' : ℝ≥0 := ⟨max 1 L, zero_le_one.trans (le_max_left _ _)⟩
+  have hL' : 0 < (L' : ℝ) := zero_lt_one.trans_le (le_max_left _ _)
+  have hsub : Icc t₀ T ⊆ Icc t₀ (t₀ + a) := Icc_subset_Icc_right hT'
+  have hf' := hf.mono (Set.prod_mono hsub (Subset.rfl))
+  have hbd' (t : ℝ) (ht : t ∈ Icc t₀ T) (y : E) (hy : y ∈ Metric.closedBall y₀ b) :
+      ‖f t y‖ ≤ M := hbd t (hsub ht) y hy
+  have hLip' (t : ℝ) (ht : t ∈ Icc t₀ T) (u : E) (hu : u ∈ Metric.closedBall y₀ b)
+      (y : E) (hy : y ∈ Metric.closedBall y₀ b) :
+      ‖f t u - f t y‖ ≤ L' * ‖u - y‖ :=
+    (hLip t (hsub ht) u hu y hy).trans
+      (mul_le_mul_of_nonneg_right (le_max_right _ _) (norm_nonneg _))
+  obtain ⟨u, hu₀, hu⟩ := exists_euler_limit_curve (b := ⟨b, hb.le⟩) (M := ⟨M, hM.le⟩)
+    (L := L') hT hf' hbd' hLip' hbM
+  exact ⟨u, hu₀, hu, eulerPolygon_approx_of_hasDerivWithinAt hM.le hL' hbM hf' hbd' hLip' hu₀ hu⟩
 
 /-- **Gap 14.4.** An order-$p$ local defect and a Lipschitz increment function give the
 variable-step one-step convergence bound. (For `n > 0` the step hypotheses force `0 < h` and
@@ -348,78 +543,6 @@ theorem RungeKuttaTableau.exists_update_bSeries {s : ℕ} (T : RungeKuttaTableau
       (fun h ↦ T.update (fun _ ↦ f) 0 h y (Y h) -
         (y + ∑ t ∈ S, (h ^ t.order * t.weight T / t.orderedWeight) • t.differential f y))
         =O[𝓝 0] (fun h ↦ h ^ (p + 1)) := by
-  sorry
-
-/-- Characteristic polynomial of a real multistep coefficient vector. -/
-def multistepPolynomial {k : ℕ} (a : Fin (k + 1) → ℝ) : ℂ[X] :=
-  ∑ j, monomial j.val (a j : ℂ)
-
-/-- The defining formula of `multistepPolynomial`. -/
-theorem multistepPolynomial_def {k : ℕ} (a : Fin (k + 1) → ℝ) :
-    multistepPolynomial a = ∑ j, monomial j.val (a j : ℂ) := by
-  rfl
-
-/-- Classical algebraic root condition for zero stability. -/
-def IsZeroStable (ρ : ℂ[X]) : Prop :=
-  ρ ≠ 0 ∧ ∀ z : ℂ, ρ.eval z = 0 → ‖z‖ ≤ 1 ∧ (‖z‖ = 1 → ρ.derivative.eval z ≠ 0)
-
-/-- The defining property of `IsZeroStable`. -/
-theorem isZeroStable_iff (ρ : ℂ[X]) :
-    IsZeroStable ρ ↔
-      ρ ≠ 0 ∧ ∀ z : ℂ, ρ.eval z = 0 → ‖z‖ ≤ 1 ∧ (‖z‖ = 1 → ρ.derivative.eval z ≠ 0) :=
-  Iff.rfl
-
-/-- Moment conditions for a linear multistep method of order at least $p$. -/
-def MultistepHasOrder {k : ℕ} (a b : Fin (k + 1) → ℝ) (p : ℕ) : Prop :=
-  (∑ j, a j) = 0 ∧ ∀ q < p, (∑ j, a j * (j.val : ℝ) ^ (q + 1)) =
-    (q + 1) * ∑ j, b j * (j.val : ℝ) ^ q
-
-/-- The defining property of `MultistepHasOrder`. -/
-theorem multistepHasOrder_iff {k : ℕ} (a b : Fin (k + 1) → ℝ) (p : ℕ) :
-    MultistepHasOrder a b p ↔ (∑ j, a j) = 0 ∧ ∀ q < p, (∑ j, a j * (j.val : ℝ) ^ (q + 1)) =
-      (q + 1) * ∑ j, b j * (j.val : ℝ) ^ q :=
-  Iff.rfl
-
-/-- **Gap 14.10.** The multistep order conditions characterize vanishing
-Taylor defect through the specified order for every smooth scalar trajectory. -/
-theorem multistepHasOrder_iff_defect_isBigO {k : ℕ} (a b : Fin (k + 1) → ℝ) (p : ℕ) :
-    MultistepHasOrder a b p ↔ ∀ f : ℝ → ℝ, ContDiff ℝ (p + 1 : ℕ) f →
-      (fun h ↦ ∑ j, (a j * f (j.val * h) - h * b j * deriv f (j.val * h)))
-        =O[𝓝 0] (fun h ↦ h ^ (p + 1)) := by
-  sorry
-
-/-- **Gap 14.11.** The root condition is equivalent to bounded propagation
-for every initial history in the unforced multistep recurrence. -/
-theorem isZeroStable_iff_bounded_recurrence {k : ℕ}
-    (a : Fin (k + 1) → ℝ) (ha : a (Fin.last k) ≠ 0) :
-    IsZeroStable (multistepPolynomial a) ↔
-      ∃ C ≥ (0 : ℝ), ∀ u : ℕ → ℂ,
-        (∀ j < k, ‖u j‖ ≤ 1) →
-        (∀ n, (∑ j : Fin (k + 1), (a j : ℂ) * u (n + j.val)) = 0) →
-        ∀ n, ‖u n‖ ≤ C := by
-  sorry
-
-/-- **Gap 14.12.** The first Dahlquist barrier, including the stronger bound
-for explicit multistep methods. -/
-theorem multistep_order_le_dahlquist {k p : ℕ} (hk : 0 < k)
-    (a b : Fin (k + 1) → ℝ) (ha : a (Fin.last k) ≠ 0)
-    (hstab : IsZeroStable (multistepPolynomial a)) (hp : MultistepHasOrder a b p) :
-    p ≤ k + (if Even k then 2 else 1) ∧ (b (Fin.last k) / a (Fin.last k) ≤ 0 → p ≤ k) := by
-  sorry
-
-/-- Characteristic polynomial of the backward differentiation formula of degree $k$. -/
-def bdfPolynomial (k : ℕ) : ℂ[X] :=
-  ∑ j ∈ Finset.Icc 1 k, C ((j : ℂ)⁻¹) * X ^ (k - j) * (X - 1) ^ j
-
-/-- The defining formula of `bdfPolynomial`. -/
-theorem bdfPolynomial_def (k : ℕ) :
-    bdfPolynomial k = ∑ j ∈ Finset.Icc 1 k, C ((j : ℂ)⁻¹) * X ^ (k - j) * (X - 1) ^ j := by
-  rfl
-
-/-- **Gap 14.13.** Backward differentiation satisfies the root condition exactly
-up to order six. -/
-theorem isZeroStable_bdfPolynomial_iff {k : ℕ} (hk : 0 < k) :
-    IsZeroStable (bdfPolynomial k) ↔ k ≤ 6 := by
   sorry
 
 end NASC

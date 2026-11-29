@@ -6,7 +6,13 @@ public import Mathlib.FieldTheory.IsAlgClosed.Basic
 
 import Mathlib.Algebra.Polynomial.Taylor
 import Mathlib.Analysis.Complex.CauchyIntegral
+import Mathlib.Analysis.Matrix.Order
+import Mathlib.Analysis.SpecialFunctions.ImproperIntegrals
+import Mathlib.LinearAlgebra.Eigenspace.Matrix
+import Mathlib.LinearAlgebra.Eigenspace.Triangularizable
 import Mathlib.LinearAlgebra.Matrix.Bilinear
+import Mathlib.LinearAlgebra.Matrix.Charpoly.Eigs
+import TauCeti.Analysis.ODE.ExponentialDichotomy.Hyperbolic
 import TauCeti.LinearAlgebra.HermiteInterpolation
 
 /-!
@@ -15,7 +21,10 @@ import TauCeti.LinearAlgebra.HermiteInterpolation
 Hermite interpolation on Jordan blocks, contour and power-series calculus, and Sylvester
 and Lyapunov equations. See gaps 6.1–6.7.
 The Jordan block proofs use Mathlib's polynomial Taylor and Hasse derivative identities.
-The Hermite interpolant uses TauCeti's ordinary-derivative jet bijection.
+The Hermite interpolant uses TauCeti's ordinary-derivative jet bijection. The Sylvester
+spectrum proof uses Mathlib's eigenvalue existence theorem over algebraically closed fields.
+For the integral solutions, TauCeti supplies exponential decay from a stable annihilating
+polynomial and Mathlib supplies the fundamental theorem of calculus on the half-line.
 
 ## Main definitions
 
@@ -45,7 +54,7 @@ noncomputable section
 namespace NASC
 
 open scoped Matrix Matrix.Norms.L2Operator
-open MeasureTheory Matrix Polynomial
+open Filter MeasureTheory Matrix Polynomial
 
 /-- The size-$n$ Jordan block with eigenvalue $z$. -/
 def jordanBlock {𝕜 : Type*} [Ring 𝕜] (n : ℕ) (z : 𝕜) : Matrix (Fin n) (Fin n) 𝕜 :=
@@ -371,13 +380,244 @@ theorem sylvesterLinearMap_apply {R m n : Type*} [CommRing R] [Fintype m] [Finty
   unfold sylvesterLinearMap
   rfl
 
+/-- A nonzero map intertwining an endomorphism with a scalar shift of another
+exhibits a common eigenvalue on its image and on the shifted domain. -/
+theorem exists_sub_mem_spectrum_of_intertwining {K E F : Type*} [Field K] [IsAlgClosed K]
+    [AddCommGroup E] [Module K E] [FiniteDimensional K E]
+    [AddCommGroup F] [Module K F] [FiniteDimensional K F]
+    (A : Module.End K F) (B : Module.End K E) (X : E →ₗ[K] F) {z : K}
+    (hX : X ≠ 0) (h : ∀ w, A (X w) = X (B w) + z • X w) :
+    ∃ a ∈ spectrum K A, ∃ b ∈ spectrum K B, z = a - b := by
+  let U := X.range
+  have hU : U ≠ ⊥ := fun he ↦ hX (LinearMap.range_eq_bot.mp he)
+  let : Nontrivial U := Submodule.nontrivial_iff_ne_bot.mpr hU
+  have hAU : ∀ v ∈ U, A v ∈ U := by
+    rintro _ ⟨w, rfl⟩
+    exact ⟨B w + z • w, by rw [map_add, map_smul, h]⟩
+  let A' : Module.End K U := A.restrict hAU
+  -- Mathlib supplies an eigenvalue on the nonzero invariant image.
+  obtain ⟨a, ha⟩ := Module.End.exists_eigenvalue A'
+  obtain ⟨v, hv⟩ := ha.exists_hasEigenvector
+  have hvA : A' v = a • v := Module.End.mem_eigenspace_iff.mp hv.1
+  have hvA' : A (v : F) = a • (v : F) := congrArg Subtype.val hvA
+  have hne : (v : F) ≠ 0 := fun he ↦ hv.2 (Subtype.ext he)
+  have ha' : A.HasEigenvector a (v : F) :=
+    Module.End.hasEigenvector_iff.mpr ⟨Module.End.mem_eigenspace_iff.mpr hvA', hne⟩
+  have ha_mem : a ∈ spectrum K A := Module.End.HasEigenvalue.mem_spectrum
+    (Module.End.HasUnifEigenvector.hasUnifEigenvalue ha')
+  refine ⟨a, ha_mem, a - z, ?_, by ring⟩
+  by_contra hz
+  let C : Module.End K E := algebraMap K (Module.End K E) (a - z) - B
+  let D : Module.End K U := algebraMap K (Module.End K U) a - A'
+  have hC : Function.Surjective C := ((Module.End.isUnit_iff C).mp (spectrum.notMem_iff.mp hz)).2
+  have hD : Function.Surjective D := by
+    intro p
+    obtain ⟨w, hw⟩ := p.property
+    obtain ⟨t, ht⟩ := hC w
+    refine ⟨⟨X t, LinearMap.mem_range_self X t⟩, Subtype.ext ?_⟩
+    have he : a • X t - A (X t) = X (C t) := by
+      dsimp only [C, LinearMap.sub_apply, Module.algebraMap_end_apply]
+      rw [map_sub, map_smul, h, sub_smul]
+      abel
+    exact he.trans ((congrArg X ht).trans hw)
+  have hj : Function.Injective D := LinearMap.injective_iff_surjective.mpr hD
+  have hzero : D v = D 0 := by
+    dsimp only [D, LinearMap.sub_apply, Module.algebraMap_end_apply]
+    rw [hvA, sub_self, smul_zero, map_zero, sub_zero]
+  exact hv.2 (hj hzero)
+
 /-- **Gap 6.6.** The Sylvester spectrum consists of differences of eigenvalues. -/
 theorem spectrum_sylvesterLinearMap {K m n : Type*} [Field K] [IsAlgClosed K]
     [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n]
     (A : Matrix m m K) (B : Matrix n n K) :
     spectrum K (sylvesterLinearMap A B) =
       {z | ∃ a ∈ spectrum K A, ∃ b ∈ spectrum K B, z = a - b} := by
-  sorry
+  ext z
+  constructor
+  · intro hz
+    obtain ⟨X, hX⟩ := (Module.End.HasEigenvalue.of_mem_spectrum hz).exists_hasEigenvector
+    have hx := Module.End.mem_eigenspace_iff.mp hX.1
+    rw [sylvesterLinearMap_apply, sub_eq_iff_eq_add] at hx
+    have hne : X.toLin' ≠ 0 := fun h ↦ hX.2
+      (Matrix.toLin'.injective (h.trans Matrix.toLin'.map_zero.symm))
+    have hintertwine (w : n → K) :
+        A.toLin' (X.toLin' w) = X.toLin' (B.toLin' w) + z • X.toLin' w := by
+      rw [← Matrix.toLin'_mul_apply, hx, map_add, map_smul, LinearMap.add_apply,
+        LinearMap.smul_apply, Matrix.toLin'_mul_apply, add_comm]
+    simpa only [Set.mem_ofPred_eq, Matrix.spectrum_toLin'] using
+      exists_sub_mem_spectrum_of_intertwining A.toLin' B.toLin' X.toLin' hne hintertwine
+  · rintro ⟨a, ha, b, hb, rfl⟩
+    rw [← Matrix.spectrum_toLin'] at ha
+    rw [← Matrix.spectrum_transpose B, ← Matrix.spectrum_toLin'] at hb
+    obtain ⟨u, hu⟩ := (Module.End.HasEigenvalue.of_mem_spectrum ha).exists_hasEigenvector
+    obtain ⟨v, hv⟩ := (Module.End.HasEigenvalue.of_mem_spectrum hb).exists_hasEigenvector
+    have hu' : A *ᵥ u = a • u := Module.End.mem_eigenspace_iff.mp hu.1
+    have hv' : v ᵥ* B = b • v := by
+      rw [← Matrix.transpose_transpose B, Matrix.vecMul_transpose]
+      exact Module.End.mem_eigenspace_iff.mp hv.1
+    have hX : Module.End.HasEigenvector (sylvesterLinearMap A B) (a - b)
+        (Matrix.vecMulVec u v) := by
+      refine Module.End.hasEigenvector_iff.mpr ⟨Module.End.mem_eigenspace_iff.mpr ?_, ?_⟩
+      · rw [sylvesterLinearMap_apply, Matrix.mul_vecMulVec, Matrix.vecMulVec_mul,
+          hu', hv', Matrix.smul_vecMulVec, Matrix.vecMulVec_smul, sub_smul]
+      · simp [hu.2, hv.2]
+    exact Module.End.HasEigenvalue.mem_spectrum (Module.End.HasUnifEigenvector.hasUnifEigenvalue hX)
+
+/-- A complex matrix with spectrum in the open left half-plane has exponentially decaying
+real-time matrix exponentials. -/
+theorem exists_norm_exp_smul_le_of_spectrum_re_neg {n : ℕ}
+    (A : Matrix (Fin n) (Fin n) ℂ) (hA : ∀ z ∈ spectrum ℂ A, z.re < 0) :
+    ∃ K α : ℝ, 0 < K ∧ 0 < α ∧
+      ∀ t : ℝ, 0 ≤ t → ‖NormedSpace.exp (t • A)‖ ≤ K * Real.exp (-α * t) := by
+  -- Transfer Cayley–Hamilton to a Euclidean operator and apply TauCeti's decay theorem.
+  let F := Matrix.toEuclideanCLM (𝕜 := ℂ) (n := Fin n)
+  have hzero : aeval (F A) A.charpoly = 0 := by
+    calc
+      aeval (F A) A.charpoly = F (aeval A A.charpoly) :=
+        (Polynomial.aeval_algHom_apply F.toAlgEquiv.toAlgHom A A.charpoly)
+      _ = 0 := by rw [Matrix.aeval_self_charpoly, map_zero]
+  have hroot (z : ℂ) (hz : A.charpoly.eval z = 0) : z.re < 0 :=
+    hA z (Matrix.mem_spectrum_iff_isRoot_charpoly.mpr hz)
+  obtain ⟨K, α, hK, hα, h⟩ :=
+    ContinuousLinearMap.exists_norm_exp_smul_le_of_aeval_eq_zero' (F A) hzero hroot
+  have hcont : Continuous F :=
+    F.toAlgEquiv.toLinearEquiv.toLinearMap.continuous_of_finiteDimensional
+  let +nondep : NormedAlgebra ℚ (Matrix (Fin n) (Fin n) ℂ) := .restrictScalars ℚ ℂ _
+  let +nondep : NormedAlgebra ℚ (EuclideanSpace ℂ (Fin n) →L[ℂ] EuclideanSpace ℂ (Fin n)) :=
+    .restrictScalars ℚ ℂ _
+  refine ⟨K, α, hK, hα, fun t ht ↦ ?_⟩
+  change ‖NormedSpace.exp ((t : ℂ) • A)‖ ≤ _
+  rw [← Matrix.l2_opNorm_toEuclideanCLM]
+  change ‖F (NormedSpace.exp ((t : ℂ) • A))‖ ≤ _
+  rw [NormedSpace.map_exp F hcont, map_smul]
+  exact h t ht
+
+/-- Rectangular matrix multiplication as a continuous real-bilinear map for the Euclidean
+operator norm. -/
+private def mulContinuousLinearMap {l m n : Type*}
+    [Fintype l] [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n] :
+    Matrix l m ℂ →L[ℝ] Matrix m n ℂ →L[ℝ] Matrix l n ℂ := by
+  let M : Matrix l m ℂ →ₗ[ℝ] Matrix m n ℂ →ₗ[ℝ] Matrix l n ℂ := mulLinearMap ℝ
+  have hb (A : Matrix l m ℂ) (B : Matrix m n ℂ) : ‖M A B‖ ≤ 1 * ‖A‖ * ‖B‖ := by
+    simpa only [M, mulLinearMap_apply_apply, one_mul] using
+      Matrix.l2_opNorm_mul (m := l) (n := m) (l := n) A B
+  exact M.mkContinuous₂ 1 hb
+
+/-- Applying the Euclidean matrix multiplication map gives the ordinary product. -/
+private theorem mulContinuousLinearMap_apply {l m n : Type*}
+    [Fintype l] [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n]
+    (A : Matrix l m ℂ) (B : Matrix m n ℂ) :
+    mulContinuousLinearMap A B = A * B := rfl
+
+/-- Product rule for differentiable paths of rectangular matrices. -/
+private theorem hasDerivAt_matrix_mul {l m n : Type*}
+    [Fintype l] [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n]
+    {f : ℝ → Matrix l m ℂ} {g : ℝ → Matrix m n ℂ}
+    {f' : Matrix l m ℂ} {g' : Matrix m n ℂ} {t : ℝ}
+    (hf : HasDerivAt f f' t) (hg : HasDerivAt g g' t) :
+    HasDerivAt (fun s ↦ f s * g s) (f' * g t + f t * g') t := by
+  let L : Matrix l m ℂ →L[ℝ] (Matrix m n ℂ →L[ℝ] Matrix l n ℂ) := mulContinuousLinearMap
+  have hLf : HasFDerivAt L L (f t) := ContinuousLinearMap.hasFDerivAt L
+  have hL := HasFDerivAt.comp_hasDerivAt (𝕜 := ℝ) (F := Matrix l m ℂ)
+    (E := Matrix m n ℂ →L[ℝ] Matrix l n ℂ) (f := f) (f' := f') (l := L) (l' := L) t hLf hf
+  simp_rw [← mulContinuousLinearMap_apply]
+  exact hL.clm_apply hg
+
+/-- An exponentially decaying product of matrix exponentials is integrable on the positive
+half-line. Its limit at positive infinity is zero. -/
+theorem integrableOn_exp_mul_exp_and_tendsto_zero {m n : ℕ}
+    (A : Matrix (Fin m) (Fin m) ℂ) (B : Matrix (Fin n) (Fin n) ℂ) (C : Matrix (Fin m) (Fin n) ℂ)
+    (hA : ∀ z ∈ spectrum ℂ A, z.re < 0) (hB : ∀ z ∈ spectrum ℂ B, z.re < 0) :
+    let E := fun t : ℝ ↦ NormedSpace.exp (t • A) * C * NormedSpace.exp (t • B)
+    IntegrableOn E (Set.Ioi 0) ∧ Tendsto E atTop (nhds 0) := by
+  let E := fun t : ℝ ↦ NormedSpace.exp (t • A) * C * NormedSpace.exp (t • B)
+  obtain ⟨K, α, hK, hα, hA'⟩ := exists_norm_exp_smul_le_of_spectrum_re_neg A hA
+  obtain ⟨L, β, hL, hβ, hB'⟩ := exists_norm_exp_smul_le_of_spectrum_re_neg B hB
+  let D := K * ‖C‖ * L
+  let γ := -α - β
+  have hγ : γ < 0 := by dsimp only [γ]; linarith only [hα, hβ]
+  have hbound (t : ℝ) (ht : 0 ≤ t) : ‖E t‖ ≤ D * Real.exp (γ * t) := calc
+    _ ≤ ‖NormedSpace.exp (t • A)‖ * ‖C‖ * ‖NormedSpace.exp (t • B)‖ :=
+      (Matrix.l2_opNorm_mul _ _).trans
+        (mul_le_mul_of_nonneg_right (Matrix.l2_opNorm_mul _ _) (norm_nonneg _))
+    _ ≤ (K * Real.exp (-α * t)) * ‖C‖ * (L * Real.exp (-β * t)) := by
+      gcongr; exacts [hA' t ht, hB' t ht]
+    _ = D * Real.exp (γ * t) := by
+      have he : γ * t = -α * t + -β * t := by dsimp only [γ]; ring
+      rw [he, Real.exp_add]
+      dsimp only [D]
+      ring
+  refine ⟨?_, ?_⟩
+  · have hcont : Continuous E := continuous_iff_continuousAt.mpr fun t ↦
+      (hasDerivAt_matrix_mul
+        (hasDerivAt_matrix_mul (hasDerivAt_exp_smul_const A t) (hasDerivAt_const t C))
+        (hasDerivAt_exp_smul_const B t)).continuousAt
+    exact ((integrableOn_exp_mul_Ioi hγ 0).const_mul D).mono'
+      hcont.aestronglyMeasurable <| (ae_restrict_mem measurableSet_Ioi).mono
+      fun t ht ↦ hbound t (Set.mem_Ioi.mp ht).le
+  · have hlim : Tendsto (fun t : ℝ ↦ D * Real.exp (γ * t)) atTop (nhds 0) := by
+      simpa only [mul_zero, Function.comp_apply, id_eq] using
+        (Real.tendsto_exp_atBot.comp (tendsto_id.const_mul_atTop_of_neg hγ)).const_mul D
+    apply tendsto_zero_iff_norm_tendsto_zero.mpr
+    exact tendsto_of_tendsto_of_tendsto_of_le_of_le' tendsto_const_nhds hlim
+      (Eventually.of_forall fun _ ↦ norm_nonneg _) ((eventually_ge_atTop 0).mono hbound)
+
+/-- Differentiating the two-sided exponential product gives its Sylvester operator. -/
+private theorem hasDerivAt_exp_mul_exp {m n : ℕ} (A : Matrix (Fin m) (Fin m) ℂ)
+    (B : Matrix (Fin n) (Fin n) ℂ) (C : Matrix (Fin m) (Fin n) ℂ) (t : ℝ) :
+    let E (s : ℝ) := NormedSpace.exp (s • A) * C * NormedSpace.exp (s • B)
+    HasDerivAt E (A * E t + E t * B) t := by
+  dsimp only
+  have h := hasDerivAt_matrix_mul
+    (hasDerivAt_matrix_mul (hasDerivAt_exp_smul_const' A t) (hasDerivAt_const t C))
+    (hasDerivAt_exp_smul_const B t)
+  simpa only [Matrix.mul_zero, add_zero, Matrix.mul_assoc] using h
+
+/-- The integral of a two-sided exponentially decaying product solves its Sylvester equation. -/
+private theorem mul_integral_exp_mul_exp_add_integral_mul_eq_neg {m n : ℕ}
+    (A : Matrix (Fin m) (Fin m) ℂ) (B : Matrix (Fin n) (Fin n) ℂ) (C : Matrix (Fin m) (Fin n) ℂ)
+    (hA : ∀ z ∈ spectrum ℂ A, z.re < 0) (hB : ∀ z ∈ spectrum ℂ B, z.re < 0) :
+    let X := ∫ t in Set.Ioi (0 : ℝ), NormedSpace.exp (t • A) * C * NormedSpace.exp (t • B)
+    A * X + X * B = -C := by
+  let E := fun t : ℝ ↦ NormedSpace.exp (t • A) * C * NormedSpace.exp (t • B)
+  obtain ⟨hI, hlim⟩ := integrableOn_exp_mul_exp_and_tendsto_zero A B C hA hB
+  let L := mulContinuousLinearMap (n := Fin n) A
+  let R := (mulContinuousLinearMap (l := Fin m)).flip B
+  have hL (X : Matrix (Fin m) (Fin n) ℂ) : L X = A * X :=
+    mulContinuousLinearMap_apply A X
+  have hR (X : Matrix (Fin m) (Fin n) ℂ) : R X = X * B :=
+    mulContinuousLinearMap_apply X B
+  have hLI : IntegrableOn (fun t ↦ A * E t) (Set.Ioi 0) := by
+    simpa only [IntegrableOn, E, Function.comp_apply, hL] using L.integrable_comp hI
+  have hRI : IntegrableOn (fun t ↦ E t * B) (Set.Ioi 0) := by
+    simpa only [IntegrableOn, E, Function.comp_apply, hR] using R.integrable_comp hI
+  have hder : (∫ t in Set.Ioi (0 : ℝ), A * E t + E t * B) = 0 - E 0 :=
+    integral_Ioi_of_hasDerivAt_of_tendsto' (fun t _ ↦ hasDerivAt_exp_mul_exp A B C t)
+      (hLI.add hRI) hlim
+  have hleft := L.integral_comp_comm hI
+  have hright := R.integral_comp_comm hI
+  calc
+    A * (∫ t in Set.Ioi (0 : ℝ), E t) + (∫ t in Set.Ioi (0 : ℝ), E t) * B =
+        (∫ t in Set.Ioi (0 : ℝ), A * E t) + ∫ t in Set.Ioi (0 : ℝ), E t * B := by
+      simpa only [hL, hR] using congrArg₂ (· + ·) hleft.symm hright.symm
+    _ = ∫ t in Set.Ioi (0 : ℝ), A * E t + E t * B := (integral_add hLI hRI).symm
+    _ = -C := by rw [hder]; simp [E]
+
+/-- Disjoint spectra make the Sylvester map injective. -/
+private theorem sylvesterLinearMap_injective_of_disjoint {m n : ℕ}
+    (A : Matrix (Fin m) (Fin m) ℂ) (B : Matrix (Fin n) (Fin n) ℂ)
+    (h : Disjoint (spectrum ℂ A) (spectrum ℂ B)) :
+    Function.Injective (sylvesterLinearMap A B) := by
+  intro X Y hxy
+  by_contra hne
+  have he : Module.End.HasEigenvector (sylvesterLinearMap A B) 0 (X - Y) := by
+    refine ⟨Module.End.mem_eigenspace_iff.mpr ?_, sub_ne_zero.mpr hne⟩
+    rw [map_sub, hxy, sub_self, zero_smul]
+  have hmem := (Module.End.HasUnifEigenvector.hasUnifEigenvalue he).mem_spectrum
+  rw [spectrum_sylvesterLinearMap] at hmem
+  obtain ⟨a, ha, b, hb, hab⟩ := hmem
+  have hEq : a = b := sub_eq_zero.mp hab.symm
+  exact Set.disjoint_left.mp h ha (hEq.symm ▸ hb)
 
 /-- **Gap 6.6.** The half-line integral solves the Sylvester equation for operators
 with spectra in opposite open half-planes. -/
@@ -388,7 +628,89 @@ theorem sylvester_integral_spec {m n : ℕ}
     let X := ∫ t in Set.Ioi (0 : ℝ), NormedSpace.exp (-(t : ℂ) • A) * C *
       NormedSpace.exp ((t : ℂ) • B)
     A * X - X * B = C ∧ ∀ Y, A * Y - Y * B = C → Y = X := by
-  sorry
+  let X := ∫ t in Set.Ioi (0 : ℝ), NormedSpace.exp (-(t : ℂ) • A) * C *
+    NormedSpace.exp ((t : ℂ) • B)
+  have hA' (z : ℂ) (hz : z ∈ spectrum ℂ (-A)) : z.re < 0 := by
+    rw [← spectrum.neg_eq, Set.mem_neg] at hz
+    have hp := hA _ hz
+    rwa [Complex.neg_re, neg_pos] at hp
+  have he := mul_integral_exp_mul_exp_add_integral_mul_eq_neg (-A) B C hA' hB
+  have harg (t : ℝ) : t • (-A) = -(t : ℂ) • A := by
+    change (t : ℂ) • (-A) = -(t : ℂ) • A
+    rw [smul_neg, neg_smul]
+  have harg' (t : ℝ) : t • B = (t : ℂ) • B := RCLike.real_smul_eq_coe_smul _ _
+  dsimp only at he
+  simp_rw [harg, harg', Matrix.neg_mul] at he
+  have he' : -(A * X) + X * B = -C := he
+  have hX : A * X - X * B = C := by
+    rw [← neg_inj, neg_sub, sub_eq_add_neg, add_comm]
+    exact he'
+  have hdisj : Disjoint (spectrum ℂ A) (spectrum ℂ B) := Set.disjoint_left.mpr
+    fun z ha hb ↦ not_lt_of_ge (hA z ha).le (hB z hb)
+  refine ⟨hX, fun Y hY ↦ sylvesterLinearMap_injective_of_disjoint A B hdisj ?_⟩
+  rw [sylvesterLinearMap_apply, sylvesterLinearMap_apply, hX, hY]
+
+/-- A stable matrix has a stable conjugate transpose. -/
+private theorem spectrum_conjTranspose_re_neg {n : ℕ} {A : Matrix (Fin n) (Fin n) ℂ}
+    (hA : ∀ z ∈ spectrum ℂ A, z.re < 0) :
+    ∀ z ∈ spectrum ℂ Aᴴ, z.re < 0 := by
+  intro z hz
+  have hs : star z ∈ spectrum ℂ A := by
+    rw [spectrum.mem_iff] at hz ⊢
+    intro h
+    apply hz
+    have hstar (w : ℂ) :
+        star (algebraMap ℂ (Matrix (Fin n) (Fin n) ℂ) w) = algebraMap ℂ _ (star w) := by
+      rw [Algebra.algebraMap_eq_smul_one, Algebra.algebraMap_eq_smul_one, star_smul, star_one]
+    simpa only [star_sub, hstar, star_star, Matrix.star_eq_conjTranspose] using h.star
+  simpa only [Complex.star_def, Complex.conj_re] using hA _ hs
+
+/-- Real-time exponentiation commutes with conjugate transposition. -/
+private theorem exp_real_smul_conjTranspose {n : ℕ} (A : Matrix (Fin n) (Fin n) ℂ) (t : ℝ) :
+    NormedSpace.exp (t • Aᴴ) = (NormedSpace.exp (t • A))ᴴ := by
+  rw [← Matrix.star_eq_conjTranspose, ← Matrix.star_eq_conjTranspose, NormedSpace.star_exp,
+    star_smul, star_trivial t]
+
+open scoped ComplexOrder MatrixOrder in
+/-- Integration preserves positivity of a matrix-valued function on the half-line. -/
+theorem posSemidef_integral_Ioi {n : ℕ} {F : ℝ → Matrix (Fin n) (Fin n) ℂ}
+    (hF : ∀ t > 0, (F t).PosSemidef) : (∫ t in Set.Ioi (0 : ℝ), F t).PosSemidef := by
+  apply Matrix.nonneg_iff_posSemidef.mp
+  exact integral_nonneg_of_ae <| (ae_restrict_mem measurableSet_Ioi).mono fun t ht ↦
+    Matrix.nonneg_iff_posSemidef.mpr (hF t ht)
+
+open scoped ComplexOrder in
+/-- The integral of a pointwise positive definite matrix on the positive half-line is
+positive definite, provided its entries are integrable. -/
+theorem posDef_integral_Ioi {n : ℕ} {F : ℝ → Matrix (Fin n) (Fin n) ℂ}
+    (hF : ∀ t > 0, (F t).PosDef) (hI : IntegrableOn F (Set.Ioi (0 : ℝ))) :
+    (∫ t in Set.Ioi (0 : ℝ), F t).PosDef := by
+  have hPSD := posSemidef_integral_Ioi (fun t ht ↦ (hF t ht).posSemidef)
+  refine Matrix.posDef_iff_dotProduct_mulVec.mpr ⟨hPSD.isHermitian, fun x hx ↦ ?_⟩
+  let L : Matrix (Fin n) (Fin n) ℂ →ₗ[ℝ] ℝ :=
+    { toFun := fun M ↦ (star x ⬝ᵥ (M *ᵥ x)).re
+      map_add' := by intro A B; simp only [Matrix.add_mulVec, dotProduct_add, Complex.add_re]
+      map_smul' := by
+        intro t A
+        simp only [Matrix.smul_mulVec, dotProduct_smul,
+          RCLike.real_smul_eq_coe_smul (K := ℂ), RingHom.id_apply, smul_eq_mul]
+        change ((t : ℂ) * (star x ⬝ᵥ (A *ᵥ x))).re = _
+        simp [Complex.mul_re] }
+  let Q := L.toContinuousLinearMap
+  have hpos (t : ℝ) (ht : 0 < t) : 0 < Q (F t) :=
+    (Complex.lt_def.mp ((hF t ht).dotProduct_mulVec_pos hx)).1
+  have hI' : IntegrableOn (fun t ↦ Q (F t)) (Set.Ioi 0) := Q.integrable_comp hI
+  have hnn : 0 ≤ᵐ[volume.restrict (Set.Ioi (0 : ℝ))] (fun t ↦ Q (F t)) :=
+    (ae_restrict_mem measurableSet_Ioi).mono fun t ht ↦ (hpos t ht).le
+  have hsupport : Function.support (fun t ↦ Q (F t)) ∩ Set.Ioi (0 : ℝ) = Set.Ioi 0 :=
+    Set.inter_eq_right.mpr fun t ht ↦ (hpos t ht).ne'
+  have hp : 0 < ∫ t in Set.Ioi (0 : ℝ), Q (F t) := by
+    rw [setIntegral_pos_iff_support_of_nonneg_ae hnn hI', hsupport, Real.volume_Ioi]
+    simp
+  have hval := Q.integral_comp_comm hI
+  rw [hval] at hp
+  refine Complex.lt_def.mpr ⟨hp, ?_⟩
+  exact (Complex.le_def.mp (hPSD.dotProduct_mulVec_nonneg x)).2
 
 open scoped ComplexOrder in
 /-- **Gap 6.7.** A stable matrix admits a unique Lyapunov solution given by the
@@ -399,6 +721,42 @@ theorem lyapunov_integral_spec {n : ℕ}
       NormedSpace.exp ((t : ℂ) • A) * C * NormedSpace.exp ((t : ℂ) • Aᴴ)
     A * X + X * Aᴴ + C = 0 ∧ (∀ Y, A * Y + Y * Aᴴ + C = 0 → Y = X) ∧
       (C.PosSemidef → X.PosSemidef) ∧ (C.PosDef → X.PosDef) := by
-  sorry
+  let E (t : ℝ) := NormedSpace.exp (t • A)
+  let F (t : ℝ) := E t * C * (E t)ᴴ
+  let X := ∫ t in Set.Ioi (0 : ℝ), F t
+  have hA' := spectrum_conjTranspose_re_neg hA
+  have he := mul_integral_exp_mul_exp_add_integral_mul_eq_neg A Aᴴ C hA hA'
+  have hF (t : ℝ) :
+      NormedSpace.exp (t • A) * C * NormedSpace.exp (t • Aᴴ) = F t := by
+    rw [exp_real_smul_conjTranspose]
+  have heq : A * X + X * Aᴴ + C = 0 := by
+    dsimp only at he
+    simp only [hF] at he
+    change A * X + X * Aᴴ = -C at he
+    rw [he, neg_add_cancel]
+  have hdisj : Disjoint (spectrum ℂ A) (spectrum ℂ (-Aᴴ)) := by
+    refine Set.disjoint_left.mpr fun z hz hz' ↦ ?_
+    rw [← spectrum.neg_eq, Set.mem_neg] at hz'
+    have h := hA' (-z) hz'
+    rw [Complex.neg_re, neg_lt_zero] at h
+    exact (not_lt_of_ge h.le) (hA z hz)
+  have hI : IntegrableOn F (Set.Ioi (0 : ℝ)) := by
+    simpa only [hF] using (integrableOn_exp_mul_exp_and_tendsto_zero A Aᴴ C hA hA').1
+  have hneg : ∀ Y, A * Y + Y * Aᴴ + C = 0 → Y = X := by
+    intro Y hY
+    apply sylvesterLinearMap_injective_of_disjoint A (-Aᴴ) hdisj
+    simpa only [sylvesterLinearMap_apply, Matrix.mul_neg, sub_neg_eq_add] using
+      add_right_cancel (hY.trans heq.symm)
+  have hFC (t : ℝ) : NormedSpace.exp ((t : ℂ) • A) * C *
+      NormedSpace.exp ((t : ℂ) • Aᴴ) = F t := hF t
+  dsimp only
+  simp_rw [hFC]
+  change A * X + X * Aᴴ + C = 0 ∧ _ ∧ (C.PosSemidef → X.PosSemidef) ∧
+    (C.PosDef → X.PosDef)
+  refine ⟨heq, hneg, fun h ↦ posSemidef_integral_Ioi (fun t _ ↦
+    h.mul_mul_conjTranspose_same (E t)), fun h ↦ posDef_integral_Ioi (fun t _ ↦ ?_) hI⟩
+  let +nondep : NormedAlgebra ℚ (Matrix (Fin n) (Fin n) ℂ) := .restrictScalars ℚ ℂ _
+  exact h.mul_mul_conjTranspose_same
+    (Matrix.vecMul_injective_iff_isUnit.mpr (NormedSpace.isUnit_exp (t • A)))
 
 end NASC

@@ -214,11 +214,164 @@ theorem hasTensorRankLE_iff {𝕜 : Type*} [CommSemiring 𝕜] {d : ℕ} {dims :
   unfold HasTensorRankLE
   exact Iff.rfl
 
+/-- Exchanging one coordinate between two index tuples preserves the product of the
+corresponding tensor entries precisely for tensors of rank at most one. -/
+theorem hasTensorRankLE_one_iff_swap {𝕜 : Type*} [Field 𝕜] {d : ℕ} {dims : Fin d → ℕ}
+    {T : CoordinateTensor 𝕜 dims} :
+    HasTensorRankLE dims T 1 ↔ ∀ i p j,
+      T i * T p = T (Function.update p j (i j)) * T (Function.update i j (p j)) := by
+  classical
+  constructor
+  · rintro ⟨c, u, h⟩ i p j
+    have hT (v) : T v = c 0 * ∏ k, u 0 k (v k) := by simpa only [Fin.sum_univ_one] using h v
+    have hprod (v : ∀ k, Fin (dims k)) (b : Fin (dims j)) :
+        T (Function.update v j b) =
+          c 0 * (u 0 j b * ∏ k ∈ Finset.univ.erase j, u 0 k (v k)) := by
+      rw [hT, ← Finset.mul_prod_erase Finset.univ
+        (fun k ↦ u 0 k (Function.update v j b k)) (Finset.mem_univ j), Function.update_self]
+      congr 2
+      exact Finset.prod_congr rfl fun k hk ↦ by
+        rw [Function.update_of_ne (Finset.mem_erase.mp hk).1]
+    have hi := hprod i (i j)
+    have hp := hprod p (p j)
+    rw [Function.update_eq_self] at hi hp
+    rw [hi, hp, hprod, hprod]
+    ring
+  · intro h
+    by_cases hzero : T = 0
+    · exact ⟨0, 0, fun i ↦ by simp [hzero]⟩
+    obtain ⟨p, hp⟩ : ∃ p, T p ≠ 0 := by
+      by_contra! he
+      exact hzero (funext he)
+    let u (j : Fin d) (a : Fin (dims j)) := T (Function.update p j a) / T p
+    refine ⟨fun _ ↦ T p, fun _ ↦ u, fun i ↦ ?_⟩
+    have hpartial (s : Finset (Fin d)) :
+        T (s.piecewise i p) = T p * ∏ j ∈ s, u j (i j) := by
+      induction s using Finset.induction_on with
+      | empty => simp
+      | @insert j s hj ih =>
+        let w := s.piecewise i p
+        have hback : Function.update (Function.update w j (i j)) j (p j) = w := by
+          rw [Function.update_idem]
+          have hw : w j = p j := Finset.piecewise_eq_of_notMem s i p hj
+          rw [← hw, Function.update_eq_self]
+        have he := h (Function.update w j (i j)) p j
+        rw [Function.update_self, hback] at he
+        have hstep : T (Function.update w j (i j)) = u j (i j) * T w := by
+          dsimp only [u]
+          rw [div_mul_eq_mul_div]
+          exact (eq_div_iff hp).mpr he
+        rw [Finset.piecewise_insert, hstep, Finset.prod_insert hj]
+        dsimp only [w]
+        rw [ih]
+        ring
+    simpa only [Fin.sum_univ_one, Finset.piecewise_univ] using hpartial Finset.univ
+
 /-- **Gap 6.12.** The tensors of rank at most one form a closed set. -/
 theorem isClosed_setOf_hasTensorRankLE_one {𝕜 : Type*} [RCLike 𝕜]
     {d : ℕ} (dims : Fin d → ℕ) :
     IsClosed {T : CoordinateTensor 𝕜 dims | HasTensorRankLE dims T 1} := by
-  sorry
+  classical
+  simp only [hasTensorRankLE_one_iff_swap, Set.ofPred_forall]
+  refine isClosed_iInter fun i ↦ isClosed_iInter fun p ↦ isClosed_iInter fun j ↦ ?_
+  exact isClosed_eq ((continuous_apply i).mul (continuous_apply p))
+    ((continuous_apply (Function.update p j (i j))).mul
+      (continuous_apply (Function.update i j (p j))))
+
+/-- A coordinate tensor with exactly one index equal to one in every nonzero entry. -/
+private def tensorRankThreeWitness (𝕜 : Type*) [Field 𝕜] :
+    CoordinateTensor 𝕜 (fun _ : Fin 3 ↦ 2) :=
+  fun i ↦
+    (if i 0 = 1 ∧ i 1 = 0 ∧ i 2 = 0 then 1 else 0) +
+    (if i 0 = 0 ∧ i 1 = 1 ∧ i 2 = 0 then 1 else 0) +
+    (if i 0 = 0 ∧ i 1 = 0 ∧ i 2 = 1 then 1 else 0)
+
+/-- The matrix slice combination of this tensor has constant nonzero determinant. -/
+private theorem tensorRankThreeWitness_det {𝕜 : Type*} [Field 𝕜] (t : 𝕜) :
+    (Matrix.of fun i j : Fin 2 ↦ tensorRankThreeWitness 𝕜 ![0, i, j] +
+      t * tensorRankThreeWitness 𝕜 ![1, i, j]).det = -1 := by
+  simp [Matrix.det_fin_two, tensorRankThreeWitness]
+
+/-- In a two-term representation, each matrix slice combination is a product with
+the two slice coefficients on a diagonal. -/
+private theorem tensor_slice_add_smul_rankTwo_representation {𝕜 : Type*} [Field 𝕜]
+    {T : CoordinateTensor 𝕜 (fun _ : Fin 3 ↦ 2)} {c : Fin 2 → 𝕜}
+    {u : Fin 2 → Fin 3 → Fin 2 → 𝕜}
+    (h : ∀ i, T i = ∑ k, c k * ∏ j, u k j (i j)) (t : 𝕜) :
+    (Matrix.of fun i j : Fin 2 ↦ T ![0, i, j] + t * T ![1, i, j]) =
+      (Matrix.of fun (i : Fin 2) k ↦ u k 1 i) *
+        Matrix.diagonal (fun k ↦ c k * (u k 0 0 + t * u k 0 1)) *
+        (Matrix.of fun k (j : Fin 2) ↦ u k 2 j) := by
+  ext i j
+  rw [Matrix.mul_apply]
+  have hidx : (0 : Fin 1).succ = (1 : Fin 2) := rfl
+  simp only [Matrix.mul_diagonal, Matrix.of_apply, h, Fin.sum_univ_two, Fin.prod_univ_three,
+    Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two, Matrix.vecHead, Matrix.vecTail,
+    Function.comp_apply, hidx]
+  ring
+
+/-- The nonzero slice at first index one cannot occur in a two-term decomposition
+whose slice combinations are all invertible. -/
+private theorem not_hasTensorRankLE_two_tensorRankThreeWitness {𝕜 : Type*} [Field 𝕜] :
+    ¬HasTensorRankLE (fun _ : Fin 3 ↦ 2) (tensorRankThreeWitness 𝕜) 2 := by
+  rintro ⟨c, u, h⟩
+  have hz (k : Fin 2) : u k 0 1 = 0 := by
+    by_contra! hk
+    let t : 𝕜 := -(u k 0 0) / (u k 0 1)
+    have hzero : u k 0 0 + t * u k 0 1 = 0 := by
+      dsimp only [t]
+      rw [div_mul_cancel₀ _ hk, add_neg_cancel]
+    have hd := tensorRankThreeWitness_det (𝕜 := 𝕜) t
+    rw [tensor_slice_add_smul_rankTwo_representation h, Matrix.det_mul, Matrix.det_mul,
+      Matrix.det_diagonal, Finset.prod_eq_zero (Finset.mem_univ k) (by rw [hzero, mul_zero]),
+      mul_zero, zero_mul] at hd
+    exact (neg_ne_zero.mpr one_ne_zero) hd.symm
+  have hw := h ![1, 0, 0]
+  simp [tensorRankThreeWitness, Fin.prod_univ_three, hz] at hw
+
+/-- The sum of three one-hot products realizes the rank-three witness. -/
+private theorem hasTensorRankLE_three_tensorRankThreeWitness {𝕜 : Type*} [Field 𝕜] :
+    HasTensorRankLE (fun _ : Fin 3 ↦ 2) (tensorRankThreeWitness 𝕜) 3 := by
+  refine ⟨fun _ ↦ 1, fun k j i ↦ if i = (if k = j then 1 else 0) then 1 else 0, fun i ↦ ?_⟩
+  simp only [Fin.sum_univ_three, Fin.prod_univ_three]
+  simp [tensorRankThreeWitness, ← ite_and, and_assoc, and_comm]
+
+/-- The rank-three witness is the limit of scaled differences of rank-one tensors. -/
+private theorem tensorRankThreeWitness_mem_closure_rankTwo {𝕜 : Type*} [RCLike 𝕜] :
+    tensorRankThreeWitness 𝕜 ∈
+      closure {T | HasTensorRankLE (fun _ : Fin 3 ↦ 2) T 2} := by
+  let S (t : 𝕜) : CoordinateTensor 𝕜 (fun _ : Fin 3 ↦ 2) :=
+    fun i ↦ if i 0 = 0 ∧ i 1 = 0 ∧ i 2 = 0 then 0
+      else if i 0 = 1 ∧ i 1 = 1 ∧ i 2 = 1 then t ^ 2
+      else if (i 0 = 1 ∧ i 1 = 1) ∨ (i 0 = 1 ∧ i 2 = 1) ∨ (i 1 = 1 ∧ i 2 = 1) then t
+      else 1
+  have hS : Continuous S := by
+    apply continuous_pi
+    intro i
+    dsimp only [S]
+    split_ifs <;> fun_prop
+  have fin2 (i : Fin 2) : i = 0 ∨ i = 1 := by fin_cases i <;> simp
+  have hS0 : S 0 = tensorRankThreeWitness 𝕜 := by
+    funext i
+    rcases fin2 (i 0) with h0 | h0 <;>
+      rcases fin2 (i 1) with h1 | h1 <;>
+      rcases fin2 (i 2) with h2 | h2 <;>
+      simp [S, tensorRankThreeWitness, h0, h1, h2]
+  rw [← hS0]
+  have hcl : (0 : 𝕜) ∈ closure ({0} : Set 𝕜)ᶜ := by
+    rw [closure_compl_singleton]
+    exact Set.mem_univ _
+  have hc : ContinuousAt S 0 := hS.continuousAt
+  refine closure_mono ?_ (mem_closure_image hc hcl)
+  rintro _ ⟨t, ht, rfl⟩
+  have ht' : t ≠ 0 := ht
+  refine ⟨![t⁻¹, -t⁻¹], fun k _ i ↦ if k = 0 then (if i = 0 then 1 else t)
+    else (if i = 0 then 1 else 0), fun i ↦ ?_⟩
+  rcases fin2 (i 0) with h0 | h0 <;>
+      rcases fin2 (i 1) with h1 | h1 <;>
+      rcases fin2 (i 2) with h2 | h2 <;>
+    simp [S, Fin.sum_univ_two, Fin.prod_univ_three, h0, h1, h2] <;>
+    field_simp [ht']
 
 /-- **Gap 6.12.** Over three two-dimensional modes, tensors of rank at most two are
 not closed. -/
@@ -227,7 +380,8 @@ theorem exists_borderRankTwo_not_rankTwo {𝕜 : Type*} [RCLike 𝕜] :
       T ∈ closure {S | HasTensorRankLE (fun _ : Fin 3 ↦ 2) S 2} ∧
         ¬HasTensorRankLE (fun _ : Fin 3 ↦ 2) T 2 ∧
         HasTensorRankLE (fun _ : Fin 3 ↦ 2) T 3 := by
-  sorry
+  exact ⟨tensorRankThreeWitness 𝕜, tensorRankThreeWitness_mem_closure_rankTwo,
+    not_hasTensorRankLE_two_tensorRankThreeWitness, hasTensorRankLE_three_tensorRankThreeWitness⟩
 
 /-- The mode-$j$ matricization with repeated columns avoided by indexing only the
 other modes. -/

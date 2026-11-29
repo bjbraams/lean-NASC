@@ -6,7 +6,12 @@ public import Mathlib.Analysis.Fourier.ZMod
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Sinc
 public import Mathlib.LinearAlgebra.Matrix.Circulant
 
+import Mathlib.Analysis.Analytic.IsolatedZeros
+import Mathlib.Analysis.Fourier.Inversion
+import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import Mathlib.LinearAlgebra.Vandermonde
+import TauCeti.Analysis.Fourier.Decay
+import TauCeti.Analysis.Fourier.FourierCoeffOn
 import NASC.Support.Algebra
 import NASC.Support.Analysis
 
@@ -18,7 +23,11 @@ Shannon sampling and Prony reconstruction. The cyclic formulas use Mathlib's
 unnormalized ZMod Fourier transform `ZMod.dft` and its standard additive character, circulants
 are Mathlib's `Matrix.circulant`, periodic Fourier coefficients are Mathlib's `fourierCoeffOn`
 on `[0, 2π]`, and the bandlimit condition uses Mathlib's Fourier transform `𝓕` (with the
-`2π` in the exponent). Prony reconstruction uses Mathlib's Vandermonde nonsingularity criterion.
+`2π` in the exponent). Analytic strip decay uses TauCeti's shifted contour bound and Mathlib's
+analytic identity theorem. Prony reconstruction uses Mathlib's Vandermonde nonsingularity criterion.
+
+The sampling proof uses Mathlib's Fourier inversion, Fourier Hilbert basis, and Parseval
+identity for Fourier coefficients on an interval.
 
 ## Main definitions
 
@@ -35,6 +44,7 @@ on `[0, 2π]`, and the bandlimit condition uses Mathlib's Fourier transform `�
 * `NASC.fourierRoot_pow`: the bridge from `fourierRoot` to `ZMod.stdAddChar`.
 * `NASC.radixTwoTransform_eq_sum`: the radix-two recursion computes the DFT.
 * `NASC.fourierCoeffOn_aliasing`: aliasing of sampled Fourier coefficients.
+* `NASC.norm_fourierCoeffOn_le_exp_of_analyticOnNhd_strip`: analytic strip decay.
 * `NASC.existsUnique_trigonometric_interpolant`: trigonometric interpolation.
 * `NASC.tsum_sinc_smul_samples_eq`: Shannon's sampling theorem.
 * `NASC.existsUnique_prony_annihilator`, `NASC.exists_perm_of_expSum_samples_eq`: Prony's method.
@@ -48,7 +58,7 @@ namespace NASC
 
 open Set MeasureTheory Filter
 open scoped FourierTransform
-open scoped Matrix Interval
+open scoped Matrix Interval Topology
 
 /-- The unnormalized cyclic Fourier matrix in the negative-exponent convention. -/
 def fourierMatrix (n : ℕ) [NeZero n] : Matrix (ZMod n) (ZMod n) ℂ :=
@@ -375,6 +385,226 @@ theorem existsUnique_trigonometric_interpolant {n : ℕ} (y : Fin (2 * n) → �
   funext j
   exact (hsample d j).trans ((hd j).trans (congrFun hc j).symm)
 
+/-- Real periodicity extends to a holomorphic strip by the identity theorem. -/
+private theorem eq_add_of_analyticOnNhd_strip_periodic {f : ℂ → ℂ} {a T : ℝ}
+    (ha : 0 < a) (hf : AnalyticOnNhd ℂ f {z | |z.im| < a})
+    (hper : Function.Periodic (fun x : ℝ ↦ f x) T) :
+    ∀ z : ℂ, |z.im| < a → f (z + T) = f z := by
+  let s : Set ℂ := {z | |z.im| < a}
+  have hs : IsPreconnected s := by
+    have h : s = Complex.imLm ⁻¹' Ioo (-a) a := by
+      ext z
+      exact (abs_lt : |z.im| < a ↔ -a < z.im ∧ z.im < a)
+    rw [h]
+    exact ((convex_Ioo (-a) a).linear_preimage Complex.imLm).isPreconnected
+  have hg : AnalyticOnNhd ℂ (fun z : ℂ ↦ f (z + T)) s := by
+    apply hf.comp (analyticOnNhd_id.add analyticOnNhd_const)
+    intro z hz
+    simp only [s, mem_ofPred_eq, Pi.add_apply, Complex.add_im, Complex.ofReal_im, add_zero] at hz ⊢
+    exact hz
+  have hcoe : Tendsto (Complex.ofReal : ℝ → ℂ) (𝓝[≠] (0 : ℝ)) (𝓝[≠] (0 : ℂ)) := by
+    refine tendsto_nhdsWithin_iff.mpr ⟨?_, ?_⟩
+    · simpa only [ContinuousWithinAt, Complex.ofReal_zero] using
+        Complex.continuous_ofReal.continuousWithinAt (s := ({0} : Set ℝ)ᶜ) (x := 0)
+    · filter_upwards [self_mem_nhdsWithin] with x hx
+      simpa only [mem_compl_iff, mem_singleton_iff, Complex.ofReal_eq_zero] using hx
+  have hfreq : ∃ᶠ z : ℂ in 𝓝[≠] 0, f (z + T) = f z :=
+    hcoe.frequently (Eventually.of_forall fun x : ℝ ↦ by
+      simpa only [Complex.ofReal_add] using hper x).frequently
+  exact hg.eqOn_of_preconnected_of_frequently_eq hf hs
+    (by simpa only [s, mem_ofPred_eq, Complex.zero_im, abs_zero] using ha) hfreq
+
+/-- Fourier coefficients of a periodic analytic restriction are bounded by the
+exponential with the full open-strip width. -/
+theorem norm_fourierCoeffOn_le_exp_of_analyticOnNhd_strip {f : ℂ → ℂ} {a M : ℝ}
+    (ha : 0 < a) (hf : AnalyticOnNhd ℂ f {z | |z.im| < a})
+    (hM : ∀ z, |z.im| < a → ‖f z‖ ≤ M)
+    (hper : Function.Periodic (fun x : ℝ ↦ f x) (2 * Real.pi)) (k : ℤ) :
+    ‖fourierCoeffOn Real.two_pi_pos (fun x : ℝ ↦ f x) k‖ ≤ M * Real.exp (-(a * |(k : ℝ)|)) := by
+  let T := 2 * Real.pi
+  let : Fact (0 < T) := ⟨Real.two_pi_pos⟩
+  let F : AddCircle T → ℂ := hper.lift
+  have hF (x : ℝ) : F x = f x := hper.lift_coe x
+  have hc : fourierCoeff F k = fourierCoeffOn Real.two_pi_pos (fun x : ℝ ↦ f x) k := by
+    simpa only [zero_add, hF] using TauCeti.fourierCoeff_eq_fourierCoeffOn 0 F k
+  have hcont : Continuous (fun δ : ℝ ↦ M * Real.exp (-(δ * |(k : ℝ)|))) := by fun_prop
+  apply ge_of_tendsto (hcont.continuousWithinAt (s := Iio a) (x := a))
+  filter_upwards [self_mem_nhdsWithin, mem_nhdsWithin_of_mem_nhds (Ioi_mem_nhds ha)] with δ hδ hδpos
+  have hsub : {z : ℂ | |z.im| ≤ δ} ⊆ {z : ℂ | |z.im| < a} :=
+    fun z hz ↦ (show |z.im| ≤ δ from hz).trans_lt hδ
+  have hd := TauCeti.norm_fourierCoeff_le_of_differentiableOn_strip (f := F)
+    (show 0 ≤ δ from hδpos.le) hF
+    (fun z hz ↦ eq_add_of_analyticOnNhd_strip_periodic ha hf hper z (hsub hz))
+    (hf.differentiableOn.mono hsub) (fun z hz ↦ hM z (hsub hz)) k
+  rw [hc] at hd
+  convert hd using 3
+  dsimp only [T]
+  field_simp [Real.pi_ne_zero]
+
+/-- Parseval's identity polarized for two functions on a finite interval. -/
+theorem hasSum_conj_fourierCoeffOn_mul {a b : ℝ} (hab : a < b) {f g : ℝ → ℂ}
+    (hf : MemLp f 2 (volume.restrict (Ioc a b))) (hg : MemLp g 2 (volume.restrict (Ioc a b))) :
+    HasSum (fun k : ℤ ↦ star (fourierCoeffOn hab f k) * fourierCoeffOn hab g k)
+      ((b - a)⁻¹ • ∫ t in a..b, star (f t) * g t) := by
+  let T := b - a
+  let : Fact (0 < T) := ⟨sub_pos.mpr hab⟩
+  have hT : a + T = b := add_sub_cancel a b
+  have hf' : MemLp (AddCircle.liftIoc T a f) 2 (AddCircle.haarAddCircle (T := T)) := by
+    apply MemLp.haarAddCircle
+    apply MemLp.memLp_liftIoc
+    simpa only [hT] using hf
+  have hg' : MemLp (AddCircle.liftIoc T a g) 2 (AddCircle.haarAddCircle (T := T)) := by
+    apply MemLp.haarAddCircle
+    apply MemLp.memLp_liftIoc
+    simpa only [hT] using hg
+  let F := hf'.toLp (AddCircle.liftIoc T a f)
+  let G := hg'.toLp (AddCircle.liftIoc T a g)
+  have hF (k : ℤ) : fourierBasis.repr F k = fourierCoeffOn hab f k := by
+    rw [fourierBasis_repr, fourierCoeff_congr_ae hf'.coeFn_toLp, fourierCoeff_liftIoc_eq]
+    simp only [hT]
+  have hG (k : ℤ) : fourierBasis.repr G k = fourierCoeffOn hab g k := by
+    rw [fourierBasis_repr, fourierCoeff_congr_ae hg'.coeFn_toLp, fourierCoeff_liftIoc_eq]
+    simp only [hT]
+  have hI : inner ℂ F G = T⁻¹ • ∫ t in a..b, star (f t) * g t := by
+    rw [MeasureTheory.L2.inner_def, ← hT, ← AddCircle.integral_liftIoc_eq_intervalIntegral,
+      ← AddCircle.integral_haarAddCircle]
+    apply integral_congr_ae
+    filter_upwards [hf'.coeFn_toLp, hg'.coeFn_toLp] with t ht ht'
+    rw [ht, ht']
+    let r := AddCircle.equivIoc T a t
+    have hrt : ((r : ℝ) : AddCircle T) = t := AddCircle.coe_equivIoc
+    rw [← hrt, AddCircle.liftIoc_coe_apply r.2, AddCircle.liftIoc_coe_apply r.2,
+      AddCircle.liftIoc_coe_apply r.2, RCLike.inner_apply']
+    rfl
+  -- Expand the L² inner product in Mathlib's Fourier Hilbert basis.
+  rw [← hI]
+  have he (k : ℤ) : inner ℂ F (fourierBasis k) * inner ℂ (fourierBasis k) G =
+      star (fourierCoeffOn hab f k) * fourierCoeffOn hab g k := by
+    rw [← inner_conj_symm, ← fourierBasis.repr_apply_apply, ← fourierBasis.repr_apply_apply, hF, hG]
+    rfl
+  simpa only [he] using fourierBasis.hasSum_inner_mul_inner F G
+
+/-- On a symmetric interval, the oscillatory integral is a sinc factor times the
+length of the interval. -/
+private theorem integral_cexp_mul_I_symm {a : ℝ} (c : ℝ) :
+    (∫ t in -a..a, Complex.exp ((t * c : ℝ) * Complex.I)) =
+      (2 * a * Real.sinc (a * c) : ℝ) := by
+  by_cases hc : c = 0
+  · simp [hc, intervalIntegral.integral_const, two_mul, sub_neg_eq_add, Complex.real_smul]
+  · rw [intervalIntegral.integral_comp_mul_right (f := fun t : ℝ ↦ Complex.exp (t * Complex.I))
+      hc, neg_mul, integral_exp_mul_I_eq_sinc, Complex.real_smul, Complex.ofReal_inv]
+    push_cast
+    field_simp [Complex.ofReal_ne_zero.mpr hc]
+
+/-- The Fourier coefficient of the frequency-domain plane wave on the symmetric
+band is a sinc value. -/
+private theorem fourierCoeffOn_planeWave_eq_sinc {a : ℝ} (ha : 0 < a) (x : ℝ) (k : ℤ) :
+    fourierCoeffOn (neg_lt_self ha)
+        (fun t : ℝ ↦ Complex.exp ((-(2 * Real.pi * t * x) : ℝ) * Complex.I)) (-k) =
+      (Real.sinc (2 * Real.pi * a * x - k * Real.pi) : ℂ) := by
+  let c := 2 * Real.pi * ((k : ℝ) / (a - -a) - x)
+  have he (t : ℝ) :
+      fourier (-(-k)) (t : AddCircle (a - -a)) • Complex.exp ((-(2 * Real.pi * t * x) : ℝ) *
+        Complex.I) = Complex.exp ((t * c : ℝ) * Complex.I) := by
+    rw [fourier_coe_apply, smul_eq_mul, ← Complex.exp_add]
+    congr 1
+    dsimp only [c]
+    push_cast
+    have ha' : (a : ℂ) ≠ 0 := Complex.ofReal_ne_zero.mpr ha.ne'
+    field_simp [ha']
+    ring
+  rw [fourierCoeffOn_eq_integral]
+  simp_rw [he]
+  rw [integral_cexp_mul_I_symm, Complex.real_smul, ← Complex.ofReal_mul, Complex.ofReal_inj]
+  have hc : a * c = -(2 * Real.pi * a * x - (k : ℝ) * Real.pi) := by
+    dsimp only [c]
+    field_simp [ha.ne']
+    ring
+  rw [hc, Real.sinc_neg]
+  field_simp [ha.ne']
+  ring
+
+/-- If the Fourier transform vanishes outside a compact band, inversion can be
+evaluated by integrating just over that band. -/
+private theorem inverseFourier_eq_symmetric_interval {f : ℝ → ℂ}
+    (hf : Continuous f) (hL1 : Integrable f) {a : ℝ} (ha : 0 < a)
+    (hz : ∀ t ∉ Icc (-a) a, 𝓕 f t = 0)
+    (hint : Integrable (𝓕 f)) (x : ℝ) :
+    (∫ t in -a..a, Complex.exp ((2 * Real.pi * t * x : ℝ) * Complex.I) • 𝓕 f t) = f x := by
+  rw [intervalIntegral.integral_of_le (neg_le_self ha.le), ← integral_Icc_eq_integral_Ioc]
+  rw [setIntegral_eq_integral_of_forall_compl_eq_zero (fun t ht ↦ by
+    rw [hz t ht, smul_zero])]
+  -- The ordinary Fourier inversion theorem applies since the transform is integrable.
+  simpa only [Real.fourierInv_eq', Real.inner_apply, mul_assoc] using
+    congrFun (hf.fourierInv_fourier_eq hL1 hint) x
+
+/-- Fourier inversion identifies the Fourier coefficients of a band with the
+samples on its reciprocal grid. -/
+private theorem fourierCoeffOn_band_eq_sample {f : ℝ → ℂ} {a M : ℝ}
+    (ha : 0 < a) (hM : M = 2 * Real.pi * a)
+    (hinv : ∀ x : ℝ,
+      (∫ t in -a..a, Complex.exp ((2 * Real.pi * t * x : ℝ) * Complex.I) • 𝓕 f t) =
+        f x) (k : ℤ) :
+    fourierCoeffOn (neg_lt_self ha) (𝓕 f) (-k) =
+      ((a - -a)⁻¹ : ℝ) • f (k * Real.pi / M) := by
+  rw [fourierCoeffOn_eq_integral, ← hinv, one_div]
+  congr 1
+  apply intervalIntegral.integral_congr
+  intro t _
+  dsimp only
+  rw [fourier_coe_apply]
+  congr 2
+  rw [hM]
+  push_cast
+  have ha' : (a : ℂ) ≠ 0 := Complex.ofReal_ne_zero.mpr ha.ne'
+  field_simp [ha', Complex.ofReal_ne_zero.mpr Real.pi_ne_zero]
+  ring
+
+/-- Products of two square-summable scalar sequences have summable absolute values. -/
+private theorem summable_norm_conj_mul_of_sq {f g : ℤ → ℂ}
+    (hf : Summable (fun i ↦ ‖f i‖ ^ 2)) (hg : Summable (fun i ↦ ‖g i‖ ^ 2)) :
+    Summable (fun i ↦ ‖star (f i) * g i‖) := by
+  refine Summable.of_nonneg_of_le (fun _ ↦ norm_nonneg _) ?_ ((hf.add hg).div_const 2)
+  intro i
+  rw [norm_mul, norm_star]
+  nlinarith [sq_nonneg (‖f i‖ - ‖g i‖)]
+
+/-- The Fourier transform of an integrable bandlimited function is continuous and has
+compact support inside the specified symmetric band. -/
+private theorem fourier_band_support {f : ℝ → ℂ} (hL1 : Integrable f)
+    {a L : ℝ} (hLa : L ≤ 2 * Real.pi * a)
+    (hband : ∀ t : ℝ, L < 2 * Real.pi * |t| → 𝓕 f t = 0) :
+    Continuous (𝓕 f) ∧ HasCompactSupport (𝓕 f) ∧
+      ∀ t ∉ Icc (-a) a, 𝓕 f t = 0 := by
+  have hz (t : ℝ) (ht : t ∉ Icc (-a) a) : 𝓕 f t = 0 := by
+    apply hband
+    have ht' : a < |t| := lt_of_not_ge fun h ↦ ht (abs_le.mp h)
+    exact hLa.trans_lt (mul_lt_mul_of_pos_left ht' Real.two_pi_pos)
+  exact ⟨VectorFourier.fourierIntegral_continuous Real.continuous_fourierChar
+      (innerSL ℝ).continuous₂ hL1,
+    HasCompactSupport.of_support_subset_isCompact isCompact_Icc
+      (fun t ht ↦ not_not.mp fun h ↦ ht (hz t h)), hz⟩
+
+/-- After multiplying by the band's length, the product of the plane-wave and signal
+coefficients is the sinc interpolation term. -/
+private theorem fourierCoeffOn_band_product_eq_sinc_sample {a M : ℝ}
+    (ha : 0 < a) (hMa : M = 2 * Real.pi * a) {f : ℝ → ℂ}
+    (hinv : ∀ x : ℝ,
+      (∫ t in -a..a, Complex.exp ((2 * Real.pi * t * x : ℝ) * Complex.I) • 𝓕 f t) =
+        f x) (x : ℝ) (k : ℤ) :
+    ((a - -a : ℝ) : ℂ) *
+      (star (fourierCoeffOn (neg_lt_self ha)
+        (fun t : ℝ ↦ Complex.exp ((-(2 * Real.pi * t * x) : ℝ) * Complex.I)) (-k)) *
+        fourierCoeffOn (neg_lt_self ha) (𝓕 f) (-k)) =
+      Real.sinc (M * x - k * Real.pi) • f (k * Real.pi / M) := by
+  rw [fourierCoeffOn_planeWave_eq_sinc ha x k, fourierCoeffOn_band_eq_sample ha hMa hinv k,
+    ← hMa, Complex.star_def, Complex.conj_ofReal, Complex.real_smul, Complex.real_smul,
+    Complex.ofReal_inv]
+  let T : ℂ := ((a - -a : ℝ) : ℂ)
+  have hT : T ≠ 0 := Complex.ofReal_ne_zero.mpr (sub_pos.mpr (neg_lt_self ha)).ne'
+  change T * (_ * (T⁻¹ * _)) = _
+  rw [mul_left_comm T, ← mul_assoc T, mul_inv_cancel₀ hT, one_mul]
+
 /-- **Gap 13.8.** A continuous integrable function whose Fourier transform vanishes at all
 angular frequencies above `L` admits absolutely convergent cardinal reconstruction from its
 samples with spacing `π / M`, `M ≥ L`. Mathlib's `𝓕` has `exp (-2πi x ξ)` in the integrand, so
@@ -384,7 +614,56 @@ theorem tsum_sinc_smul_samples_eq {f : ℝ → ℂ} (hf : Continuous f) (hL1 : I
     (hband : ∀ ξ : ℝ, L < 2 * Real.pi * |ξ| → 𝓕 f ξ = 0) (x : ℝ) :
     Summable (fun k : ℤ ↦ ‖Real.sinc (M * x - k * Real.pi) • f (k * Real.pi / M)‖) ∧
       (∑' k : ℤ, Real.sinc (M * x - k * Real.pi) • f (k * Real.pi / M)) = f x := by
-  sorry
+  let a := M / (2 * Real.pi)
+  have hMpos : 0 < M := hL.trans_le hM
+  have ha : 0 < a := div_pos hMpos Real.two_pi_pos
+  have hMa : M = 2 * Real.pi * a := by
+    dsimp only [a]
+    field_simp [Real.pi_ne_zero]
+  obtain ⟨hcont, hc, hz⟩ := fourier_band_support hL1 (hMa ▸ hM) hband
+  have hint : Integrable (𝓕 f) := hcont.integrable_of_hasCompactSupport hc
+  have hinv := inverseFourier_eq_symmetric_interval hf hL1 ha hz hint
+  let E (t : ℝ) := Complex.exp ((-(2 * Real.pi * t * x) : ℝ) * Complex.I)
+  have hcontE : Continuous E := by dsimp only [E]; fun_prop
+  have hE (t : ℝ) : ‖E t‖ = 1 := Complex.norm_exp_ofReal_mul_I _
+  let U := volume.restrict (Ioc (-a) a)
+  have : IsFiniteMeasure U := by dsimp only [U]; infer_instance
+  have hEF : MemLp E 2 U := MemLp.of_bound hcontE.aestronglyMeasurable 1
+    (ae_of_all _ fun t ↦ (hE t).le)
+  have hFF : MemLp (𝓕 f) 2 U :=
+    (hcont.memLp_of_hasCompactSupport (μ := volume) hc).mono_measure Measure.restrict_le_self
+  let h := neg_lt_self ha
+  have hstar (t : ℝ) : star (E t) =
+      Complex.exp ((2 * Real.pi * t * x : ℝ) * Complex.I) := by
+    simp only [E, Complex.star_def, ← Complex.exp_conj, map_mul, Complex.ofReal_neg, map_neg,
+      Complex.conj_ofReal, Complex.conj_I, neg_mul_neg]
+  let T := a - -a
+  have hT : T ≠ 0 := (sub_pos.mpr h).ne'
+  have hsum := hasSum_conj_fourierCoeffOn_mul h hEF hFF
+  have hI : (∫ t in -a..a, star (E t) * 𝓕 f t) = f x := by
+    simp_rw [hstar, ← smul_eq_mul]
+    exact hinv x
+  rw [hI] at hsum
+  have hsum' := (Equiv.neg ℤ).hasSum_iff.mpr hsum
+  have hterm (k : ℤ) :
+      (T : ℂ) * (star (fourierCoeffOn h E (-k)) * fourierCoeffOn h (𝓕 f) (-k)) =
+        Real.sinc (M * x - k * Real.pi) • f (k * Real.pi / M) :=
+    fourierCoeffOn_band_product_eq_sinc_sample ha hMa hinv x k
+  refine ⟨?_, ?_⟩
+  · have hAbs := summable_norm_conj_mul_of_sq
+      (hasSum_sq_fourierCoeffOn h hEF).summable
+      (hasSum_sq_fourierCoeffOn h hFF).summable
+    have hAbs' := (hAbs.comp_injective (Equiv.neg ℤ).injective).mul_left ‖(T : ℂ)‖
+    simpa only [Function.comp_def, Equiv.neg_apply, ← norm_mul, hterm] using hAbs'
+  · have hcancel : (T : ℂ) * (a - -a)⁻¹ • f x = f x := by
+      rw [Complex.real_smul, Complex.ofReal_inv, ← mul_assoc,
+        mul_inv_cancel₀ (Complex.ofReal_ne_zero.mpr hT), one_mul]
+    have hscaled := hsum'.mul_left (T : ℂ)
+    rw [hcancel] at hscaled
+    exact (by
+      simpa only [Function.comp_def, Equiv.neg_apply, hterm] using hscaled :
+        HasSum (fun k : ℤ ↦ Real.sinc (M * x - k * Real.pi) • f (k * Real.pi / M))
+          (f x)).tsum_eq
 
 /-- The monic modal product decomposes into its leading term and lower coefficients
 (`Polynomial.Monic.as_sum` at degree `n`). -/
