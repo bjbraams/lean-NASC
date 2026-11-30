@@ -5,7 +5,10 @@ public import Mathlib.Analysis.Matrix.Spectrum
 public import Mathlib.LinearAlgebra.Matrix.Hessenberg.Defs
 public import Mathlib.RingTheory.Polynomial.Chebyshev
 
+import Mathlib.Algebra.Polynomial.Roots
 import Mathlib.Analysis.InnerProductSpace.GramSchmidtOrtho
+import Mathlib.LinearAlgebra.Eigenspace.Charpoly
+import Mathlib.LinearAlgebra.Matrix.Charpoly.Basic
 import NASC.Support.LinearAlgebra
 import TauCeti.LinearAlgebra.Matrix.Triangular
 
@@ -52,14 +55,252 @@ noncomputable section
 namespace NASC
 
 open scoped Matrix Matrix.Norms.L2Operator InnerProductSpace
-open Filter Matrix
+open Filter Matrix Polynomial
+
+/-- The equivalence `Fin (n + 1) ≃ Fin 1 ⊕ Fin n` sending `0` to the left summand and
+`i.succ` to the right summand. -/
+def finSuccSumEquiv (n : ℕ) : Fin (n + 1) ≃ Fin 1 ⊕ Fin n where
+  toFun := Fin.cases (Sum.inl 0) Sum.inr
+  invFun := Sum.elim (fun _ => 0) Fin.succ
+  left_inv i := by
+    induction i using Fin.cases with
+    | zero => rfl
+    | succ i => rfl
+  right_inv x := by
+    cases x with
+    | inl i =>
+      induction i using Fin.cases with
+      | zero => rfl
+      | succ j => exact j.elim0
+    | inr i => rfl
+
+@[simp] lemma finSuccSumEquiv_zero (n : ℕ) : finSuccSumEquiv n 0 = Sum.inl 0 := by
+  simp [finSuccSumEquiv]
+
+@[simp] lemma finSuccSumEquiv_succ (n : ℕ) (i : Fin n) :
+    finSuccSumEquiv n i.succ = Sum.inr i := by
+  simp [finSuccSumEquiv]
+
+@[simp] lemma finSuccSumEquiv_symm_inl (n : ℕ) (i : Fin 1) :
+    (finSuccSumEquiv n).symm (Sum.inl i) = 0 := by
+  simp [finSuccSumEquiv]
+
+@[simp] lemma finSuccSumEquiv_symm_inr (n : ℕ) (i : Fin n) :
+    (finSuccSumEquiv n).symm (Sum.inr i) = i.succ := by
+  simp [finSuccSumEquiv]
+
+/-- The characteristic polynomial of a one-by-one matrix is the linear factor of its entry. -/
+lemma charpoly_fin_one {R : Type*} [CommRing R] (A : Matrix (Fin 1) (Fin 1) R) :
+    A.charpoly = X - C (A 0 0) := by
+  rw [Matrix.charpoly, det_fin_one, charmatrix_apply_eq]
+
+/-- A vanishing lower-left block multiplies the characteristic polynomials of the diagonal
+blocks. -/
+lemma charpoly_toBlocks₂₂_of_toBlocks₂₁_eq_zero {R : Type*} [CommRing R] {m n : Type*}
+    [Fintype m] [Fintype n] [DecidableEq m] [DecidableEq n]
+    {M : Matrix (m ⊕ n) (m ⊕ n) R} (h : M.toBlocks₂₁ = 0) :
+    M.charpoly = M.toBlocks₁₁.charpoly * M.toBlocks₂₂.charpoly := by
+  conv_lhs => rw [← fromBlocks_toBlocks M]
+  rw [h, charpoly_fromBlocks_zero₂₁]
+
+/-- A scalar leading block and an upper-triangular trailing block reindex to an upper-triangular
+matrix on `Fin (n + 1)`, with the same diagonal. -/
+lemma isUpperTriangular_reindex_finSuccSumEquiv {R : Type*} [CommRing R] {n : ℕ} (a : R)
+    (row : Matrix (Fin 1) (Fin n) R) {D : Matrix (Fin n) (Fin n) R}
+    (hD : D.IsUpperTriangular)
+    {M : Matrix (Fin (n + 1)) (Fin (n + 1)) R}
+    (hM : M = (fromBlocks (of fun _ _ : Fin 1 => a) row (0 : Matrix (Fin n) (Fin 1) R) D).reindex
+      (finSuccSumEquiv n).symm (finSuccSumEquiv n).symm) :
+    M.IsUpperTriangular ∧ M 0 0 = a ∧ ∀ i : Fin n, M i.succ i.succ = D i i := by
+  have hApply (i j : Fin (n + 1)) :
+      M i j = fromBlocks (of fun _ _ : Fin 1 => a) row 0 D
+        (finSuccSumEquiv n i) (finSuccSumEquiv n j) := by
+    simp [hM, reindex_apply]
+  refine ⟨?_, ?_, ?_⟩
+  · intro i j hij
+    rw [hApply]
+    cases hEi : finSuccSumEquiv n i with
+    | inl i1 =>
+      cases hEj : finSuccSumEquiv n j with
+      | inl j1 =>
+        have hi : i = 0 := by simpa using congrArg (finSuccSumEquiv n).symm hEi
+        have hj : j = 0 := by simpa using congrArg (finSuccSumEquiv n).symm hEj
+        simp [hi, hj] at hij
+      | inr j2 =>
+        have hi : i = 0 := by simpa using congrArg (finSuccSumEquiv n).symm hEi
+        have hj : j = j2.succ := by simpa using congrArg (finSuccSumEquiv n).symm hEj
+        simp [hi, hj] at hij
+    | inr i2 =>
+      cases hEj : finSuccSumEquiv n j with
+      | inl j1 => rfl
+      | inr j2 =>
+        have hi : i = i2.succ := by simpa using congrArg (finSuccSumEquiv n).symm hEi
+        have hj : j = j2.succ := by simpa using congrArg (finSuccSumEquiv n).symm hEj
+        have hlt : j2 < i2 := by simpa [hi, hj, Fin.succ_lt_succ_iff] using hij
+        simpa [hEi, hEj] using hD hlt
+  · rw [hApply]
+    simp
+  · intro i
+    rw [hApply]
+    simp
 
 /-- **Gap 4.1.** Schur triangularization with the characteristic roots in the supplied order. -/
 theorem exists_schur_of_roots {n : ℕ} (A : Matrix (Fin n) (Fin n) ℂ)
     (eigs : Fin n → ℂ) (h : Multiset.ofList (List.ofFn eigs) = A.charpoly.roots) :
     ∃ U : Matrix (Fin n) (Fin n) ℂ, U ∈ unitary (Matrix (Fin n) (Fin n) ℂ) ∧
       (Uᴴ * A * U).IsUpperTriangular ∧ ∀ i, (Uᴴ * A * U) i i = eigs i := by
-  sorry
+  induction n with
+  | zero =>
+    exact ⟨1, by simp, fun i => i.elim0, fun i => i.elim0⟩
+  | succ n ih =>
+    have hroot : eigs 0 ∈ A.charpoly.roots := by
+      rw [← h]
+      exact Multiset.mem_coe.mpr (List.mem_ofFn.mpr ⟨0, rfl⟩)
+    have hIsRoot : A.charpoly.IsRoot (eigs 0) :=
+      (mem_roots A.charpoly_monic.ne_zero).mp hroot
+    have hHas : Module.End.HasEigenvalue A.toEuclideanLin (eigs 0) := by
+      rw [Module.End.hasEigenvalue_iff_isRoot_charpoly]
+      simpa [toEuclideanLin_eq_toLin_orthonormal, charpoly_toLin] using hIsRoot
+    obtain ⟨v, hv⟩ := hHas.exists_hasEigenvector
+    set u : EuclideanSpace ℂ (Fin (n + 1)) := ((‖v‖⁻¹ : ℝ) : ℂ) • v with hu_def
+    have hu : ‖u‖ = 1 := by
+      rw [hu_def, norm_smul, Complex.norm_real,
+        Real.norm_of_nonneg (inv_nonneg.mpr (norm_nonneg _)),
+        inv_mul_cancel₀ (norm_ne_zero_iff.mpr hv.2)]
+    have hu_eig : A.toEuclideanLin u = eigs 0 • u := by
+      rw [hu_def, map_smul, hv.apply_eq_smul, smul_comm]
+    let s : Set (Fin (n + 1)) := {0}
+    have hor : Orthonormal ℂ (s.domRestrict fun i => if i = 0 then u else 0) := by
+      rw [orthonormal_subsingleton_iff]
+      intro i
+      simp [s, Set.domRestrict, show (i : Fin (n + 1)) = 0 from i.property, hu]
+    obtain ⟨b, hb⟩ := hor.exists_orthonormalBasis_extension_of_card_eq finrank_euclideanSpace
+    have hb0 : b 0 = u := by simpa [s] using hb 0 rfl
+    let std := EuclideanSpace.basisFun (Fin (n + 1)) ℂ
+    let U₀ := std.toBasis.toMatrix b.toBasis
+    have hU₀ : U₀ ∈ unitary (Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) :=
+      std.toMatrix_orthonormalBasis_mem_unitary b
+    have hU₀inv : b.toBasis.toMatrix std.toBasis = U₀ᴴ := by
+      have hL : U₀ᴴ * U₀ = 1 := std.toMatrix_orthonormalBasis_conjTranspose_mul_self b
+      have hR : U₀ * b.toBasis.toMatrix std.toBasis = 1 :=
+        std.toBasis.toMatrix_mul_toMatrix_flip b.toBasis
+      calc
+        b.toBasis.toMatrix std.toBasis = 1 * b.toBasis.toMatrix std.toBasis := by
+          rw [Matrix.one_mul]
+        _ = (U₀ᴴ * U₀) * b.toBasis.toMatrix std.toBasis := by rw [hL]
+        _ = U₀ᴴ * (U₀ * b.toBasis.toMatrix std.toBasis) := by rw [Matrix.mul_assoc]
+        _ = U₀ᴴ * 1 := by rw [hR]
+        _ = U₀ᴴ := by rw [Matrix.mul_one]
+    have hU₀def : std.toBasis.toMatrix b.toBasis = U₀ := rfl
+    let S := U₀ᴴ * A * U₀
+    have hS : S = A.toEuclideanLin.toMatrix b.toBasis b.toBasis := by
+      have hform := basis_toMatrix_mul_linearMap_toMatrix_mul_basis_toMatrix b.toBasis
+        std.toBasis b.toBasis std.toBasis A.toEuclideanLin
+      rw [hU₀inv, hU₀def, toEuclideanLin_eq_toLin_orthonormal, LinearMap.toMatrix_toLin,
+        ← toEuclideanLin_eq_toLin_orthonormal] at hform
+      simpa [S, Matrix.mul_assoc] using hform
+    have hCol (i : Fin (n + 1)) : S i 0 = if i = 0 then eigs 0 else 0 := by
+      have hfu : A.toEuclideanLin (b 0) = eigs 0 • b 0 := by
+        simpa [hb0] using hu_eig
+      simp [hS, LinearMap.toMatrix_apply, hfu, map_smul, Finsupp.smul_apply,
+        OrthonormalBasis.coe_toBasis, OrthonormalBasis.coe_toBasis_repr_apply,
+        OrthonormalBasis.repr_self, PiLp.single_apply, mul_ite]
+    let e := finSuccSumEquiv n
+    have h21 : (S.reindex e e).toBlocks₂₁ = 0 := by
+      ext i j
+      simp [e, reindex_apply, toBlocks₂₁, finSuccSumEquiv_symm_inl, finSuccSumEquiv_symm_inr,
+        hCol, Fin.succ_ne_zero]
+    let B := (S.reindex e e).toBlocks₂₂
+    have h00 : (S.reindex e e).toBlocks₁₁ 0 0 = eigs 0 := by
+      simp [e, reindex_apply, toBlocks₁₁, finSuccSumEquiv_symm_inl, hCol]
+    have hFac : S.charpoly = (X - C (eigs 0)) * B.charpoly := by
+      rw [← charpoly_reindex e S, charpoly_toBlocks₂₂_of_toBlocks₂₁_eq_zero h21, charpoly_fin_one,
+        h00]
+    have hChar : A.charpoly = S.charpoly := by
+      have hdet : U₀.det ≠ 0 := by
+        intro hzero
+        have hunit := (Matrix.det_of_mem_unitary hU₀).1
+        simp [hzero] at hunit
+      have hcomm : A * U₀ = U₀ * S := by
+        dsimp only [S]
+        rw [← Matrix.mul_assoc U₀ (U₀ᴴ * A) U₀, ← Matrix.mul_assoc U₀ U₀ᴴ A,
+          ← star_eq_conjTranspose, Unitary.mul_star_self_of_mem hU₀, Matrix.one_mul]
+      exact charpoly_eq_of_mul_eq_mul hdet hcomm
+    have hRoots : Multiset.ofList (List.ofFn fun i : Fin n => eigs i.succ) = B.charpoly.roots := by
+      have hne : (X - C (eigs 0)) * B.charpoly ≠ 0 :=
+        ((monic_X_sub_C (eigs 0)).mul B.charpoly_monic).ne_zero
+      have hsum : S.charpoly.roots = {eigs 0} + B.charpoly.roots := by
+        rw [hFac, roots_mul hne, roots_X_sub_C]
+      rw [← hChar, ← h, List.ofFn_succ, ← Multiset.cons_coe, ← Multiset.singleton_add] at hsum
+      exact add_left_cancel hsum
+    obtain ⟨V, hV, hVtri, hVdiag⟩ := ih B (fun i => eigs i.succ) hRoots
+    let Vblk := fromBlocks (1 : Matrix (Fin 1) (Fin 1) ℂ) (0 : Matrix (Fin 1) (Fin n) ℂ)
+      (0 : Matrix (Fin n) (Fin 1) ℂ) V
+    have hVstar : Vᴴ * V = 1 := by
+      simpa [star_eq_conjTranspose] using Unitary.star_mul_self_of_mem hV
+    have hVstar' : V * Vᴴ = 1 := by
+      simpa [star_eq_conjTranspose] using Unitary.mul_star_self_of_mem hV
+    have hVblk : Vblk ∈ unitary (Matrix (Fin 1 ⊕ Fin n) (Fin 1 ⊕ Fin n) ℂ) := by
+      rw [Unitary.mem_iff]
+      constructor
+      · simp only [Vblk, star_eq_conjTranspose, fromBlocks_conjTranspose, conjTranspose_one,
+          conjTranspose_zero, fromBlocks_multiply, Matrix.mul_one, Matrix.zero_mul,
+          Matrix.mul_zero, zero_add, add_zero, hVstar, fromBlocks_one]
+      · simp only [Vblk, star_eq_conjTranspose, fromBlocks_conjTranspose, conjTranspose_one,
+          conjTranspose_zero, fromBlocks_multiply, Matrix.mul_one, Matrix.zero_mul,
+          Matrix.mul_zero, zero_add, add_zero, hVstar', fromBlocks_one]
+    let Q := Vblk.reindex e.symm e.symm
+    have hQ : Q ∈ unitary (Matrix (Fin (n + 1)) (Fin (n + 1)) ℂ) := by
+      rw [Unitary.mem_iff]
+      constructor
+      · simpa [Q, coe_reindexStarAlgEquiv, map_mul, map_star, map_one] using
+          congrArg (reindexStarAlgEquiv ℂ ℂ e.symm) hVblk.1
+      · simpa [Q, coe_reindexStarAlgEquiv, map_mul, map_star, map_one] using
+          congrArg (reindexStarAlgEquiv ℂ ℂ e.symm) hVblk.2
+    have hRe : (Qᴴ * S * Q).reindex e e =
+        fromBlocks (S.reindex e e).toBlocks₁₁ ((S.reindex e e).toBlocks₁₂ * V) 0
+          (Vᴴ * B * V) := by
+      have hQre : Q.reindex e e = Vblk := by
+        simp [Q, reindex_apply, submatrix_submatrix]
+      have hmul : (Qᴴ * S * Q).reindex e e =
+          (Q.reindex e e)ᴴ * S.reindex e e * Q.reindex e e := by
+        simp only [reindex_apply]
+        rw [← submatrix_mul_equiv (Qᴴ * S) Q e.symm e.symm e.symm,
+          ← submatrix_mul_equiv Qᴴ S e.symm e.symm e.symm]
+        simp [conjTranspose_submatrix]
+      rw [hmul, hQre]
+      conv_lhs => rw [← fromBlocks_toBlocks (S.reindex e e)]
+      simp only [Vblk, fromBlocks_conjTranspose, conjTranspose_one, conjTranspose_zero,
+        fromBlocks_multiply, Matrix.one_mul, Matrix.mul_one, Matrix.zero_mul, Matrix.mul_zero,
+        zero_add, add_zero, h21, B]
+    have hR : Qᴴ * S * Q =
+        ((Qᴴ * S * Q).reindex e e).reindex e.symm e.symm := by
+      simp [reindex_apply, submatrix_submatrix, submatrix_id_id]
+    have hBlock : Qᴴ * S * Q =
+        (fromBlocks (of fun _ _ : Fin 1 => eigs 0) ((S.reindex e e).toBlocks₁₂ * V)
+          (0 : Matrix (Fin n) (Fin 1) ℂ) (Vᴴ * B * V)).reindex e.symm e.symm := by
+      rw [hR, hRe]
+      refine congrArg (reindex e.symm e.symm) ?_
+      rw [fromBlocks_inj]
+      refine ⟨?_, rfl, rfl, rfl⟩
+      ext i j
+      have hi : i = 0 := Subsingleton.elim i 0
+      have hj : j = 0 := Subsingleton.elim j 0
+      simp only [hi, hj, reindex_apply]
+      exact h00
+    have hSim : (U₀ * Q)ᴴ * A * (U₀ * Q) = Qᴴ * S * Q := by
+      simp only [conjTranspose_mul, S, Matrix.mul_assoc]
+    obtain ⟨hTri, hDiag0, hDiagSucc⟩ :=
+      isUpperTriangular_reindex_finSuccSumEquiv (eigs 0) ((S.reindex e e).toBlocks₁₂ * V)
+        (D := Vᴴ * B * V) hVtri hBlock
+    refine ⟨U₀ * Q, mul_mem hU₀ hQ, ?_, ?_⟩
+    · rw [hSim]
+      exact hTri
+    · intro i
+      rw [hSim]
+      induction i using Fin.cases with
+      | zero => exact hDiag0
+      | succ i => rw [hDiagSucc, hVdiag]
 
 /-- **Gap 4.3.** Full singular-value decomposition over the real or complex field. -/
 theorem exists_unitary_conjTranspose_mul_eq_singularValueDiagonal

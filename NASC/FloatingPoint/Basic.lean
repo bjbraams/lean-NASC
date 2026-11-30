@@ -9,9 +9,10 @@ import Mathlib.Order.Int.LeastGreatest
 # Floating-point formats and correct rounding
 
 Finite radix formats with gradual underflow, their numbers, spacing and range, correct
-rounding in the four directions, the relative error of correct rounding, exact subnormal
-addition, and the error-free transformations. The relative error proof uses Mathlib’s integer
-logarithm and the floor function to locate the bracketing numbers.
+rounding in the four directions, the relative error of correct rounding, and exact subnormal
+addition. The relative error proof uses Mathlib’s integer logarithm and the floor function to
+locate the bracketing numbers. Fast2Sum, 2Sum and the fused multiply-add residual are in
+`NASC.FloatingPoint.ErrorFree`.
 
 ## Notation
 
@@ -26,8 +27,6 @@ logarithm and the floor function to locate the bracketing numbers.
   `FloatingPointFormat.minNormal`, `FloatingPointFormat.maxFinite`.
 * `FloatingPointFormat.RoundingMode`, `FloatingPointFormat.IsRounding`,
   `FloatingPointFormat.unitRoundoff`, `FloatingPointFormat.Nearest`.
-* `FloatingPointFormat.fastTwoSum`, `FloatingPointFormat.twoSum`,
-  `FloatingPointFormat.twoMultFMA`.
 
 ## Main results
 
@@ -42,8 +41,7 @@ logarithm and the floor function to locate the bracketing numbers.
 * `FloatingPointFormat.IsRounding.exists_eq_mul_one_add`: the relative error of correct
   rounding on the normal range, in both the multiplicative and the divisive form.
 * `FloatingPointFormat.add_mem_numbers_of_abs_lt`: addition below the normal range is exact.
-* `FloatingPointFormat.fastTwoSum_add`, `FloatingPointFormat.twoSum_add`,
-  `FloatingPointFormat.twoMultFMA_add`: the error-free transformations.
+* `FloatingPointFormat.sub_mem_numbers_of_half_le_of_le_two_mul`: Sterbenz's lemma.
 -/
 
 public section
@@ -80,7 +78,7 @@ theorem value_def (m e : ℤ) :
     F.value m e = (m : ℝ) * (F.radix : ℝ) ^ (e - (F.precision : ℤ) + 1) := (rfl)
 
 /-- An admissible significand and exponent in the format. -/
-def Valid (m e : ℤ) : Prop :=
+abbrev Valid (m e : ℤ) : Prop :=
   |m| < (F.radix : ℤ) ^ F.precision ∧ F.emin ≤ e ∧ e ≤ F.emax
 
 /-- A significand and exponent are admissible when `|m| < β ^ p` and `emin ≤ e ≤ emax`. -/
@@ -88,7 +86,7 @@ theorem valid_iff {m e : ℤ} :
     F.Valid m e ↔ |m| < (F.radix : ℤ) ^ F.precision ∧ F.emin ≤ e ∧ e ≤ F.emax := Iff.rfl
 
 /-- The real numbers representable in the format. -/
-def numbers : Set ℝ := {x | ∃ m e : ℤ, F.Valid m e ∧ F.value m e = x}
+abbrev numbers : Set ℝ := {x | ∃ m e : ℤ, F.Valid m e ∧ F.value m e = x}
 
 /-- A representable number has a valid significand and exponent. -/
 theorem mem_numbers_iff {x : ℝ} :
@@ -795,68 +793,6 @@ theorem Nearest.abs_round_sub_le (rnd : F.Nearest) (x : ℝ) {t : ℝ} (ht : t �
   rw [EReal.coe_eq_coe_iff.mp hr]
   exact hmin t ht
 
-variable (F)
-
-/-- The Fast2Sum addition algorithm. -/
-def fastTwoSum (rnd : ℝ → ℝ) (a b : ℝ) : ℝ × ℝ :=
-  let s := rnd (a + b)
-  (s, rnd (b - rnd (s - a)))
-
-/-- Fast2Sum returns `s = ∘(a + b)` and `∘(b - ∘(s - a))`. -/
-theorem fastTwoSum_def (rnd : ℝ → ℝ) (a b : ℝ) :
-    fastTwoSum rnd a b = (rnd (a + b), rnd (b - rnd (rnd (a + b) - a))) := (rfl)
-
-/-- The 2Sum addition algorithm. -/
-def twoSum (rnd : ℝ → ℝ) (a b : ℝ) : ℝ × ℝ :=
-  let s := rnd (a + b)
-  let a' := rnd (s - b)
-  let b' := rnd (s - a')
-  (s, rnd (rnd (a - a') + rnd (b - b')))
-
-/-- 2Sum returns `s = ∘(a + b)` and `∘(∘(a - a') + ∘(b - b'))`, where `a' = ∘(s - b)` and
-`b' = ∘(s - a')`. -/
-theorem twoSum_def (rnd : ℝ → ℝ) (a b : ℝ) :
-    twoSum rnd a b =
-      (rnd (a + b), rnd (rnd (a - rnd (rnd (a + b) - b)) +
-        rnd (b - rnd (rnd (a + b) - rnd (rnd (a + b) - b))))) := (rfl)
-
-/-- The product and its fused multiply-add residual: `p = ∘(x₁ x₂)` and `∘(x₁ x₂ - p)`. -/
-def twoMultFMA (rnd : ℝ → ℝ) (x₁ x₂ : ℝ) : ℝ × ℝ :=
-  (rnd (x₁ * x₂), rnd (x₁ * x₂ - rnd (x₁ * x₂)))
-
-/-- TwoMultFMA returns `∘(x₁ x₂)` and `∘(x₁ x₂ - ∘(x₁ x₂))`. -/
-theorem twoMultFMA_def (rnd : ℝ → ℝ) (x₁ x₂ : ℝ) :
-    twoMultFMA rnd x₁ x₂ = (rnd (x₁ * x₂), rnd (x₁ * x₂ - rnd (x₁ * x₂))) := (rfl)
-
-/-- **Gap 1.7.** Fast2Sum is exact with ordered magnitudes and a radix at most three. -/
-theorem fastTwoSum_add (rnd : F.Nearest) {a b : ℝ}
-    (ha : a ∈ F.numbers) (hb : b ∈ F.numbers) (hβ : F.radix ≤ 3)
-    (hab : |b| ≤ |a|) (hrange : |a + b| ≤ F.maxFinite) :
-    (fastTwoSum rnd.round a b).1 + (fastTwoSum rnd.round a b).2 = a + b := by
-  sorry
-
-/-- **Gap 1.7.** 2Sum is exact when each intermediate lies within range and, outside
-radix two, each nonzero intermediate is normal. -/
-theorem twoSum_add (rnd : F.Nearest) {a b : ℝ} (ha : a ∈ F.numbers) (hb : b ∈ F.numbers)
-    (h : let s := rnd.round (a + b)
-         let a' := rnd.round (s - b)
-         let b' := rnd.round (s - a')
-         ∀ z ∈ [a + b, s - b, s - a', a - a', b - b',
-                 rnd.round (a - a') + rnd.round (b - b')],
-           |z| ≤ F.maxFinite ∧ (F.radix = 2 ∨ z = 0 ∨ F.minNormal ≤ |z|)) :
-    (twoSum rnd.round a b).1 + (twoSum rnd.round a b).2 = a + b := by
-  sorry
-
-/-- **Gap 1.7.** A rounded product and its fused multiply-add residual sum exactly when
-the product lies within range and its lattice is no finer than the bottom spacing. -/
-theorem twoMultFMA_add (rnd : F.Nearest) {m₁ m₂ e₁ e₂ : ℤ}
-    (h₁ : F.Valid m₁ e₁) (h₂ : F.Valid m₂ e₂)
-    (he : F.emin + (F.precision : ℤ) - 1 ≤ e₁ + e₂)
-    (hrange : |F.value m₁ e₁ * F.value m₂ e₂| ≤ F.maxFinite) :
-    (twoMultFMA rnd.round (F.value m₁ e₁) (F.value m₂ e₂)).1 +
-      (twoMultFMA rnd.round (F.value m₁ e₁) (F.value m₂ e₂)).2 =
-        F.value m₁ e₁ * F.value m₂ e₂ := by
-  sorry
 
 end FloatingPointFormat
 

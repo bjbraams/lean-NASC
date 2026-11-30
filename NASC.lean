@@ -5,11 +5,13 @@ public import NASC.Support.LinearAlgebra
 public import NASC.Support.BestApproximation
 public import NASC.Support.GaussianMatrix
 public import NASC.FloatingPoint.Basic
+public import NASC.FloatingPoint.ErrorFree
 public import NASC.FloatingPoint.RoundingError
 public import NASC.Conditioning
 public import NASC.DirectMethods
 public import NASC.EigenvalueMethods
 public import NASC.IterativeMethods
+public import NASC.IterativeMethods.Krylov
 public import NASC.MatrixFunctions
 public import NASC.LowRankApproximation
 public import NASC.VerifiedComputation

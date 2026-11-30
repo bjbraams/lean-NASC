@@ -5,13 +5,20 @@ public import Mathlib.MeasureTheory.Integral.CircleIntegral
 public import Mathlib.FieldTheory.IsAlgClosed.Basic
 
 import Mathlib.Algebra.Polynomial.Taylor
+import Mathlib.Analysis.Analytic.Constructions
+import Mathlib.Analysis.Calculus.FDeriv.Mul
+import Mathlib.Analysis.Calculus.FDeriv.Prod
 import Mathlib.Analysis.Complex.CauchyIntegral
 import Mathlib.Analysis.Matrix.Order
+import Mathlib.Analysis.Normed.Algebra.GelfandFormula
 import Mathlib.Analysis.SpecialFunctions.ImproperIntegrals
 import Mathlib.LinearAlgebra.Eigenspace.Matrix
 import Mathlib.LinearAlgebra.Eigenspace.Triangularizable
 import Mathlib.LinearAlgebra.Matrix.Bilinear
 import Mathlib.LinearAlgebra.Matrix.Charpoly.Eigs
+import Mathlib.LinearAlgebra.Matrix.SchurComplement
+import Mathlib.Topology.Algebra.Module.FiniteDimension
+import TauCeti.Analysis.Complex.CauchyIntegralPolydisc
 import TauCeti.Analysis.ODE.ExponentialDichotomy.Hyperbolic
 import TauCeti.LinearAlgebra.HermiteInterpolation
 
@@ -355,6 +362,152 @@ theorem matrixFunctionOnCircle_jordanBlock_apply {n : ℕ}
       _ = 0 := by simp [circleIntegral]
     rw [hzero, smul_zero]
 
+/-- A point of the circle `|z - c| = r` lies outside every spectrum contained in the open disc. -/
+private theorem notMem_spectrum_of_mem_sphere {n : ℕ} {A : Matrix (Fin n) (Fin n) ℂ}
+    {c z : ℂ} {r : ℝ} (hA : spectrum ℂ A ⊆ Metric.ball c r)
+    (hz : z ∈ Metric.sphere c r) : z ∉ spectrum ℂ A := by
+  intro hzA
+  exact (Metric.mem_ball.mp (hA hzA)).ne (Metric.mem_sphere.mp hz)
+
+/-- Inversion is continuous on the invertible matrices. -/
+private theorem continuousOn_matrix_inv {n : ℕ} :
+    ContinuousOn (fun B : Matrix (Fin n) (Fin n) ℂ => B⁻¹) {B | IsUnit B} := by
+  refine ContinuousOn.congr (differentiableOn_inverse (𝕜 := ℂ)).continuousOn ?_
+  intro B _
+  simp [nonsing_inv_eq_ringInverse]
+
+/-- The resolvent of an upper-triangular block matrix with equal diagonal blocks. -/
+private theorem inv_smul_one_sub_fromBlocks {n : ℕ} (z : ℂ)
+    (A E : Matrix (Fin n) (Fin n) ℂ) :
+    (z • (1 : Matrix (Fin n ⊕ Fin n) (Fin n ⊕ Fin n) ℂ) - Matrix.fromBlocks A E 0 A)⁻¹ =
+      Matrix.fromBlocks ((z • 1 - A)⁻¹) ((z • 1 - A)⁻¹ * E * (z • 1 - A)⁻¹) 0
+        ((z • 1 - A)⁻¹) := by
+  have hshift : z • (1 : Matrix (Fin n ⊕ Fin n) (Fin n ⊕ Fin n) ℂ) -
+      Matrix.fromBlocks A E 0 A =
+      Matrix.fromBlocks (z • 1 - A) (-E) 0 (z • 1 - A) := by
+    rw [← Matrix.fromBlocks_one, Matrix.fromBlocks_smul, sub_eq_add_neg, Matrix.fromBlocks_neg,
+      Matrix.fromBlocks_add]
+    simp [sub_eq_add_neg]
+  rw [hshift, Matrix.inv_fromBlocks_zero₂₁_of_isUnit_iff _ _ _ Iff.rfl]
+  simp [mul_neg, neg_mul, neg_neg, mul_assoc]
+
+/-- On the circle the resolvent is continuous, because the spectrum stays in the open disc. -/
+private theorem continuousOn_resolvent_sphere {n : ℕ} {A : Matrix (Fin n) (Fin n) ℂ}
+    {c : ℂ} {r : ℝ} (hA : spectrum ℂ A ⊆ Metric.ball c r) :
+    ContinuousOn (fun z : ℂ => (z • (1 : Matrix (Fin n) (Fin n) ℂ) - A)⁻¹)
+      (Metric.sphere c r) := by
+  let M := Matrix (Fin n) (Fin n) ℂ
+  have hAff : Continuous fun z : ℂ => z • (1 : M) - A :=
+    (continuous_id.smul continuous_const).sub continuous_const
+  refine (continuousOn_matrix_inv (n := n)).comp hAff.continuousOn ?_
+  intro z hz
+  have hzA : z ∉ spectrum ℂ A := notMem_spectrum_of_mem_sphere hA hz
+  simpa [Algebra.algebraMap_eq_smul_one] using (spectrum.notMem_iff.mp hzA)
+
+/-- A matrix entry passes through a circle integral. -/
+private theorem circleIntegral_entry {ι κ : Type*} [Fintype ι] [Fintype κ] [DecidableEq κ]
+    (g : ℂ → Matrix ι κ ℂ) (c : ℂ) (r : ℝ) (hg : CircleIntegrable g c r) (i : ι) (j : κ) :
+    (circleIntegral g c r) i j = circleIntegral (fun z => g z i j) c r := by
+  let Eₗ : Matrix ι κ ℂ →ₗ[ℂ] ℂ :=
+    { toFun := fun M => M i j
+      map_add' := fun _ _ => rfl
+      map_smul' := fun _ _ => rfl }
+  let E := Eₗ.toContinuousLinearMap
+  have hcomm : E (circleIntegral g c r) = circleIntegral (fun z => E (g z)) c r := by
+    unfold circleIntegral
+    rw [← E.intervalIntegral_comp_comm hg.out]
+    simp_rw [map_smul]
+  exact hcomm
+
+/-- Scalar multiplication by a holomorphic function preserves analyticity of the resolvent. -/
+private theorem analyticAt_smul_resolvent {n : ℕ} (f : ℂ → ℂ)
+    {A : Matrix (Fin n) (Fin n) ℂ} {z : ℂ} (hf : AnalyticAt ℂ f z) (hz : z ∉ spectrum ℂ A) :
+    AnalyticAt ℂ (fun p : Matrix (Fin n) (Fin n) ℂ × ℂ =>
+      f p.2 • (p.2 • (1 : Matrix (Fin n) (Fin n) ℂ) - p.1)⁻¹) (A, z) := by
+  let M := Matrix (Fin n) (Fin n) ℂ
+  have hunit : IsUnit (z • (1 : M) - A) := by
+    simpa [Algebra.algebraMap_eq_smul_one] using spectrum.notMem_iff.mp hz
+  have hAff : AnalyticAt ℂ (fun p : M × ℂ => p.2 • (1 : M) - p.1) (A, z) :=
+    ((analyticAt_snd.smul (analyticAt_const (v := (1 : M)))).sub analyticAt_fst)
+  have hInvRing : AnalyticAt ℂ (Ring.inverse ∘ fun p : M × ℂ => p.2 • (1 : M) - p.1) (A, z) :=
+    (analyticAt_inverse (𝕜 := ℂ) hunit.unit).comp_of_eq hAff hunit.unit_spec.symm
+  have hInv : AnalyticAt ℂ (fun p : M × ℂ => (p.2 • (1 : M) - p.1)⁻¹) (A, z) :=
+    hInvRing.congr <| Filter.Eventually.of_forall fun p => by
+      dsimp only [Function.comp_def]
+      rw [← nonsing_inv_eq_ringInverse]
+  exact (hf.comp analyticAt_snd).smul hInv
+
+/-- The contour calculus sends a block-triangular matrix to a block-triangular matrix. -/
+private theorem matrixFunctionOnCircle_fromBlocks_eq {n : ℕ} (f : ℂ → ℂ) (c : ℂ) {r : ℝ}
+    (hr : 0 < r) (A E : Matrix (Fin n) (Fin n) ℂ)
+    (hf : ContinuousOn f (Metric.sphere c r)) (hA : spectrum ℂ A ⊆ Metric.ball c r) :
+    matrixFunctionOnCircle f c r (Matrix.fromBlocks A E 0 A) =
+      Matrix.fromBlocks (matrixFunctionOnCircle f c r A)
+        ((2 * (Real.pi : ℂ) * Complex.I)⁻¹ •
+          circleIntegral (fun z => f z • ((z • 1 - A)⁻¹ * E * (z • 1 - A)⁻¹)) c r)
+        0 (matrixFunctionOnCircle f c r A) := by
+  let M := Matrix (Fin n) (Fin n) ℂ
+  let N := Matrix (Fin n ⊕ Fin n) (Fin n ⊕ Fin n) ℂ
+  let c₀ : ℂ := (2 * (Real.pi : ℂ) * Complex.I)⁻¹
+  let R : ℂ → M := fun z => (z • (1 : M) - A)⁻¹
+  let diag : ℂ → M := fun z => f z • R z
+  let off : ℂ → M := fun z => f z • (R z * E * R z)
+  let big : ℂ → N := fun z =>
+    f z • (z • (1 : N) - Matrix.fromBlocks A E 0 A)⁻¹
+  have hR : ContinuousOn R (Metric.sphere c r) := continuousOn_resolvent_sphere hA
+  have hdiag : ContinuousOn diag (Metric.sphere c r) := hf.smul hR
+  have hRE : ContinuousOn (fun z => R z * E) (Metric.sphere c r) :=
+    ((ContinuousLinearMap.mul ℂ M).continuous.comp_continuousOn hR).clm_apply continuousOn_const
+  have hmul : ContinuousOn (fun z => R z * E * R z) (Metric.sphere c r) :=
+    ((ContinuousLinearMap.mul ℂ M).continuous.comp_continuousOn hRE).clm_apply hR
+  have hoff : ContinuousOn off (Metric.sphere c r) := hf.smul hmul
+  have hbig_eq (z : ℂ) : big z = Matrix.fromBlocks (diag z) (off z) 0 (diag z) := by
+    dsimp only [big, diag, off, R]
+    rw [inv_smul_one_sub_fromBlocks, Matrix.fromBlocks_smul, smul_zero]
+  let blocks : ℂ → M × M × M × M := fun z => (diag z, off z, 0, diag z)
+  have hblocks : ContinuousOn blocks (Metric.sphere c r) :=
+    hdiag.prodMk (hoff.prodMk (continuousOn_const.prodMk hdiag))
+  let lin : (M × M × M × M) →ₗ[ℂ] N :=
+    { toFun := fun p => Matrix.fromBlocks p.1 p.2.1 p.2.2.1 p.2.2.2
+      map_add' := fun _ _ => by
+        ext i j
+        cases i <;> cases j <;> rfl
+      map_smul' := fun _ _ => by
+        ext i j
+        cases i <;> cases j <;> rfl }
+  have hbig : ContinuousOn big (Metric.sphere c r) := by
+    refine ContinuousOn.congr
+      ((LinearMap.toContinuousLinearMap lin).continuous.comp_continuousOn hblocks) fun z _ => ?_
+    rw [LinearMap.coe_toContinuousLinearMap', Function.comp_apply]
+    have happly : lin (blocks z) = Matrix.fromBlocks (diag z) (off z) 0 (diag z) := by
+      dsimp [lin, blocks]
+    rw [happly]
+    exact hbig_eq z
+  have hint : CircleIntegrable big c r := hbig.circleIntegrable hr.le
+  have hdiagI : CircleIntegrable diag c r := hdiag.circleIntegrable hr.le
+  have hoffI : CircleIntegrable off c r := hoff.circleIntegrable hr.le
+  rw [matrixFunctionOnCircle_def, matrixFunctionOnCircle_def]
+  ext i j
+  rcases i with i | i <;> rcases j with j | j
+  · simp only [Matrix.fromBlocks_apply₁₁, Matrix.smul_apply]
+    rw [circleIntegral_entry big c r hint, circleIntegral_entry diag c r hdiagI]
+    refine congrArg (fun t : ℂ => c₀ • t) ?_
+    exact circleIntegral.integral_congr hr.le fun z _ => by rw [hbig_eq]; rfl
+  · simp only [Matrix.fromBlocks_apply₁₂, Matrix.smul_apply]
+    rw [circleIntegral_entry big c r hint, circleIntegral_entry off c r hoffI]
+    refine congrArg (fun t : ℂ => c₀ • t) ?_
+    exact circleIntegral.integral_congr hr.le fun z _ => by rw [hbig_eq]; rfl
+  · simp only [Matrix.fromBlocks_apply₂₁, Matrix.smul_apply, Matrix.zero_apply]
+    rw [circleIntegral_entry big c r hint]
+    rw [circleIntegral.integral_congr hr.le (g := fun _ => (0 : ℂ)) (h := fun z _ => ?_)]
+    · simp [circleIntegral]
+    · rw [hbig_eq]
+      rfl
+  · simp only [Matrix.fromBlocks_apply₂₂, Matrix.smul_apply]
+    rw [circleIntegral_entry big c r hint, circleIntegral_entry diag c r hdiagI]
+    refine congrArg (fun t : ℂ => c₀ • t) ?_
+    exact circleIntegral.integral_congr hr.le fun z _ => by rw [hbig_eq]; rfl
+
 /-- **Gap 6.4.** The Fréchet derivative of the contour functional calculus appears as the
 upper-right block of the same function evaluated on the block triangular input. -/
 theorem exists_hasFDerivAt_matrixFunctionOnCircle_fromBlocks {n : ℕ}
@@ -366,7 +519,92 @@ theorem exists_hasFDerivAt_matrixFunctionOnCircle_fromBlocks {n : ℕ}
         ∀ E, matrixFunctionOnCircle f c r (Matrix.fromBlocks A E 0 A) =
           Matrix.fromBlocks (matrixFunctionOnCircle f c r A) (L E) 0
             (matrixFunctionOnCircle f c r A) := by
-  sorry
+  classical
+  by_cases hn : n = 0
+  · subst hn
+    have : Subsingleton (Matrix (Fin 0) (Fin 0) ℂ) :=
+      ⟨fun B C => Matrix.ext fun i _ => Fin.elim0 i⟩
+    refine ⟨0, hasFDerivAt_of_subsingleton _ A, ?_⟩
+    intro E
+    exact Matrix.ext fun i _ =>
+      match i with
+      | Sum.inl k => Fin.elim0 k
+      | Sum.inr k => Fin.elim0 k
+  · have : Nonempty (Fin n) := ⟨⟨0, Nat.pos_of_ne_zero hn⟩⟩
+    have : Nontrivial (Matrix (Fin n) (Fin n) ℂ) := inferInstance
+    have hr : 0 < r := by
+      by_contra hnr
+      have hempty : Metric.ball c r = (∅ : Set ℂ) := Metric.ball_eq_empty.mpr (le_of_not_gt hnr)
+      exact (spectrum.nonempty A).ne_empty (Set.subset_empty_iff.mp (hA.trans hempty.subset))
+    let M := Matrix (Fin n) (Fin n) ℂ
+    let c₀ : ℂ := (2 * (Real.pi : ℂ) * Complex.I)⁻¹
+    let R : ℂ → M := fun z => (z • (1 : M) - A)⁻¹
+    let G : ℂ → M →L[ℂ] M := fun z =>
+      (f z) • (ContinuousLinearMap.mulLeftRight ℂ M) (R z) (R z)
+    let L : M →L[ℂ] M := c₀ • circleIntegral G c r
+    let F : M × ℂ → M := fun p => f p.2 • (p.2 • (1 : M) - p.1)⁻¹
+    have hRcont : ContinuousOn R (Metric.sphere c r) := continuousOn_resolvent_sphere hA
+    have hmul : ContinuousOn (fun z => (ContinuousLinearMap.mulLeftRight ℂ M) (R z))
+        (Metric.sphere c r) :=
+      (ContinuousLinearMap.mulLeftRight ℂ M).continuous.comp_continuousOn hRcont
+    have hG : ContinuousOn G (Metric.sphere c r) :=
+      (hf.continuousOn.mono Metric.sphere_subset_closedBall).smul (hmul.clm_apply hRcont)
+    have hGint : CircleIntegrable G c r := hG.circleIntegrable hr.le
+    have hslice (z : ℂ) (hz : z ∈ Metric.sphere c r) :
+        (fderiv ℂ F (A, z)).comp (ContinuousLinearMap.inl ℂ M ℂ) = G z := by
+      have hzA : z ∉ spectrum ℂ A := notMem_spectrum_of_mem_sphere hA hz
+      have hresSet : z ∈ resolventSet ℂ A := by simpa [spectrum] using hzA
+      have hF : AnalyticAt ℂ F (A, z) :=
+        analyticAt_smul_resolvent f (hf z (Metric.sphere_subset_closedBall hz)) hzA
+      have hres0 := spectrum.hasFDerivAt_resolvent (𝕜 := ℂ) (a := A) (k := z) hresSet
+      have hinv (X : M) : resolvent X z = (z • (1 : M) - X)⁻¹ := by
+        unfold resolvent
+        rw [Algebra.algebraMap_eq_smul_one, ← nonsing_inv_eq_ringInverse]
+      have hres :=
+        (hres0.congr_of_eventuallyEq
+          (Filter.Eventually.of_forall fun X => (hinv X).symm)).congr_fderiv (by rw [hinv A])
+      have hcomp := (hF.differentiableAt.hasFDerivAt).comp (f := fun X : M => (X, z)) A
+        (hasFDerivAt_prodMk_left A z)
+      have hsmul := hres.const_smul (f z)
+      have hfun : (F ∘ fun X : M => (X, z)) = fun X => F (X, z) := funext fun _ => rfl
+      have hbody : (fun X : M => f z • (z • (1 : M) - X)⁻¹) = fun X => F (X, z) :=
+        funext fun _ => rfl
+      exact (hfun ▸ hcomp).unique (hbody ▸ hsmul)
+    have hAn : ∀ ζ ∈ Metric.sphere c |r|, AnalyticAt ℂ F (A, ζ) := by
+      intro ζ hζ
+      rw [abs_of_pos hr] at hζ
+      exact analyticAt_smul_resolvent f (hf ζ (Metric.sphere_subset_closedBall hζ))
+        (notMem_spectrum_of_mem_sphere hA hζ)
+    have hderivInt :=
+      (TauCeti.hasFDerivAt_circleIntegral (f := F) (c := c) (R := r) (p := A) hAn).congr_fderiv
+        (circleIntegral.integral_congr hr.le fun z hz => hslice z hz)
+    refine ⟨L, ?_, ?_⟩
+    · unfold matrixFunctionOnCircle
+      exact hderivInt.const_smul c₀
+    · intro E
+      have hblock := matrixFunctionOnCircle_fromBlocks_eq f c hr A E
+        (hf.continuousOn.mono Metric.sphere_subset_closedBall) hA
+      have happ : (circleIntegral G c r) E =
+          circleIntegral (fun z => f z • (R z * E * R z)) c r := by
+        let applyE := ContinuousLinearMap.apply ℂ M E
+        have hcomm : applyE (circleIntegral G c r) =
+            circleIntegral (fun z => applyE (G z)) c r := by
+          unfold circleIntegral
+          rw [← applyE.intervalIntegral_comp_comm hGint.out]
+          simp_rw [map_smul]
+        have happly (φ : M →L[ℂ] M) : applyE φ = φ E := by
+          simp [applyE, ContinuousLinearMap.apply_apply]
+        have hGE (z : ℂ) : G z E = f z • (R z * E * R z) := by
+          simp [G, R, ContinuousLinearMap.mulLeftRight_apply]
+        rw [← happly]
+        refine hcomm.trans ?_
+        unfold circleIntegral
+        refine intervalIntegral.integral_congr fun _ _ => ?_
+        simp [happly, hGE]
+      have hmid : L E = c₀ • circleIntegral (fun z => f z • (R z * E * R z)) c r := by
+        dsimp only [L]
+        rw [IsSMulApply.smul_apply, happ]
+      rw [hblock, ← hmid]
 
 /-- The Sylvester linear operator $X \mapsto AX-XB$. -/
 def sylvesterLinearMap {R m n : Type*} [CommRing R] [Fintype m] [Fintype n]

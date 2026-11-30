@@ -5,6 +5,7 @@ public import NASC.NonlinearEquations.Scalar
 
 import Mathlib.Analysis.InnerProductSpace.Calculus
 import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
+import Mathlib.MeasureTheory.Integral.IntervalIntegral.DistLEIntegral
 import NASC.Support.Analysis
 
 /-!
@@ -191,6 +192,588 @@ theorem newtonStep_iterate_quadratic [CompleteSpace E] {f : E → E} {z x₀ : E
   have hp : Tendsto (fun k : ℕ ↦ (1 / 2 : ℝ) ^ k) atTop (nhds 0) :=
     tendsto_pow_atTop_nhds_zero_of_lt_one (by norm_num) (by norm_num)
   simpa only [zero_mul] using hp.mul_const ‖x₀ - z‖
+
+/-- Scalar majorant `(L / 2) * t ^ 2 - t + a`, with roots at the Kantorovich radii. -/
+private def kantorovichMajorant (a L t : ℝ) : ℝ := (L / 2) * t ^ 2 - t + a
+
+/-- The smaller Kantorovich radius `(1 - √(1 - 2 a L)) / L`. -/
+private def kantorovichLower (a L : ℝ) : ℝ :=
+  (1 - Real.sqrt (1 - 2 * a * L)) / L
+
+/-- The larger Kantorovich radius `(1 + √(1 - 2 a L)) / L`. -/
+private def kantorovichUpper (a L : ℝ) : ℝ :=
+  (1 + Real.sqrt (1 - 2 * a * L)) / L
+
+/-- One Newton step of the scalar majorant. -/
+private def kantorovichNewton (a L t : ℝ) : ℝ :=
+  t - kantorovichMajorant a L t / (L * t - 1)
+
+/-- Newton iterates of the scalar majorant, started at `0`. -/
+private def kantorovichIter (a L : ℝ) : ℕ → ℝ
+  | 0 => 0
+  | n + 1 => kantorovichNewton a L (kantorovichIter a L n)
+
+@[simp] private theorem kantorovichIter_zero (a L : ℝ) : kantorovichIter a L 0 = 0 := rfl
+
+@[simp] private theorem kantorovichIter_succ (a L : ℝ) (n : ℕ) :
+    kantorovichIter a L (n + 1) = kantorovichNewton a L (kantorovichIter a L n) := rfl
+
+private theorem kantorovichMajorant_def (a L t : ℝ) :
+    kantorovichMajorant a L t = (L / 2) * t ^ 2 - t + a := rfl
+
+private theorem kantorovichLower_def (a L : ℝ) :
+    kantorovichLower a L = (1 - Real.sqrt (1 - 2 * a * L)) / L := rfl
+
+private theorem kantorovichUpper_def (a L : ℝ) :
+    kantorovichUpper a L = (1 + Real.sqrt (1 - 2 * a * L)) / L := rfl
+
+private theorem kantorovichNewton_def (a L t : ℝ) :
+    kantorovichNewton a L t = t - kantorovichMajorant a L t / (L * t - 1) := rfl
+
+private theorem kantorovich_disc_nonneg {a L : ℝ} (h : a * L ≤ 1 / 2) :
+    0 ≤ 1 - 2 * a * L := by linarith
+
+private theorem sq_sqrt_disc {a L : ℝ} (h : a * L ≤ 1 / 2) :
+    Real.sqrt (1 - 2 * a * L) ^ 2 = 1 - 2 * a * L :=
+  Real.sq_sqrt (kantorovich_disc_nonneg h)
+
+private theorem kantorovichLower_pos {a L : ℝ} (ha : 0 < a) (hL : 0 < L)
+    (hsmall : a * L ≤ 1 / 2) : 0 < kantorovichLower a L := by
+  have hδ : Real.sqrt (1 - 2 * a * L) < Real.sqrt 1 := by
+    have hlt : 1 - 2 * a * L < 1 := by
+      have : 0 < a * L := mul_pos ha hL
+      linarith
+    exact Real.sqrt_lt_sqrt (kantorovich_disc_nonneg hsmall) hlt
+  rw [Real.sqrt_one] at hδ
+  exact div_pos (sub_pos.mpr hδ) hL
+
+private theorem kantorovichLower_le_inv {a L : ℝ} (hL : 0 < L) :
+    kantorovichLower a L ≤ 1 / L := by
+  rw [kantorovichLower_def, div_le_div_iff_of_pos_right hL]
+  have hδ : 0 ≤ Real.sqrt (1 - 2 * a * L) := Real.sqrt_nonneg _
+  linarith
+
+private theorem kantorovichLower_le_upper {a L : ℝ} (hL : 0 < L) :
+    kantorovichLower a L ≤ kantorovichUpper a L := by
+  rw [kantorovichLower_def, kantorovichUpper_def, div_le_div_iff_of_pos_right hL]
+  have hδ : 0 ≤ Real.sqrt (1 - 2 * a * L) := Real.sqrt_nonneg _
+  linarith
+
+private theorem kantorovichMajorant_lower {a L : ℝ} (hL : L ≠ 0) (hsmall : a * L ≤ 1 / 2) :
+    kantorovichMajorant a L (kantorovichLower a L) = 0 := by
+  rw [kantorovichMajorant_def, kantorovichLower_def]
+  set δ := Real.sqrt (1 - 2 * a * L)
+  have hδ : δ ^ 2 = 1 - 2 * a * L := by simpa [δ] using sq_sqrt_disc hsmall
+  field_simp
+  ring_nf
+  rw [hδ]
+  ring
+
+private theorem kantorovichMajorant_eq_mul {a L t : ℝ} (hL : L ≠ 0) (hsmall : a * L ≤ 1 / 2) :
+    kantorovichMajorant a L t =
+      (L / 2) * (t - kantorovichLower a L) * (t - kantorovichUpper a L) := by
+  set r0 := kantorovichLower a L with hr0
+  set r1 := kantorovichUpper a L with hr1
+  have hlow := kantorovichMajorant_lower hL hsmall
+  rw [← hr0] at hlow
+  have hsum : r0 + r1 = 2 / L := by
+    rw [hr0, hr1, kantorovichLower_def, kantorovichUpper_def]
+    field_simp
+    ring
+  rw [kantorovichMajorant_def] at hlow ⊢
+  have ha : a = r0 - (L / 2) * r0 ^ 2 := by linear_combination hlow
+  have hr1s : r1 = 2 / L - r0 := by linear_combination hsum
+  rw [ha, hr1s]
+  field_simp
+  ring_nf
+
+/-- The majorant is nonnegative only up to the smaller root, below the larger root. -/
+private theorem le_kantorovichLower_of_majorant_nonneg {a L τ : ℝ} (hL : 0 < L)
+    (hsmall : a * L ≤ 1 / 2) (hψ : 0 ≤ kantorovichMajorant a L τ)
+    (hup : τ < kantorovichUpper a L) : τ ≤ kantorovichLower a L := by
+  have hfac := kantorovichMajorant_eq_mul hL.ne' hsmall (t := τ)
+  have hhalf : 0 < L / 2 := by positivity
+  have hψ' : 0 ≤ (L / 2) * ((τ - kantorovichLower a L) * (τ - kantorovichUpper a L)) := by
+    rw [← mul_assoc, ← hfac]
+    exact hψ
+  have hprod : 0 ≤ (τ - kantorovichLower a L) * (τ - kantorovichUpper a L) :=
+    nonneg_of_mul_nonneg_right hψ' hhalf
+  rcases le_or_gt τ (kantorovichLower a L) with hle | hgt
+  · exact hle
+  · have hpos : 0 < τ - kantorovichLower a L := sub_pos.mpr hgt
+    have hup' : 0 ≤ τ - kantorovichUpper a L := by
+      have hle : (τ - kantorovichLower a L) * 0 ≤
+          (τ - kantorovichLower a L) * (τ - kantorovichUpper a L) := by
+        simpa using hprod
+      exact le_of_mul_le_mul_of_pos_left hle hpos
+    linarith
+
+private theorem kantorovichNewton_lower_sub {a L t : ℝ} (hL : 0 < L) (hsmall : a * L ≤ 1 / 2)
+    (ht : t < 1 / L) : kantorovichLower a L - kantorovichNewton a L t =
+      (kantorovichLower a L - t) ^ 2 / (2 * (1 / L - t)) := by
+  have hroot := kantorovichMajorant_lower hL.ne' hsmall
+  set r0 := kantorovichLower a L
+  rw [kantorovichMajorant_def] at hroot
+  have ha : a = r0 - (L / 2) * r0 ^ 2 := by linear_combination hroot
+  rw [kantorovichNewton_def, kantorovichMajorant_def, ha]
+  have hlt : t * L < 1 := (lt_div_iff₀ hL).mp ht
+  have hden : t * L - 1 ≠ 0 := sub_ne_zero.mpr hlt.ne
+  have hgap : 1 / L - t ≠ 0 := sub_ne_zero.mpr ht.ne.symm
+  rw [show 1 / L - t = (1 - t * L) / L by field_simp]
+  field_simp
+  ring_nf
+
+private theorem kantorovichMajorant_newton {a L t : ℝ} (ht : L * t ≠ 1) :
+    kantorovichMajorant a L (kantorovichNewton a L t) =
+      (L / 2) * (kantorovichNewton a L t - t) ^ 2 := by
+  simp only [kantorovichNewton_def, kantorovichMajorant_def]
+  have hden : L * t - 1 ≠ 0 := sub_ne_zero.mpr ht
+  field_simp
+  ring_nf
+
+private theorem kantorovichIter_lt_lower {a L : ℝ} (ha : 0 < a) (hL : 0 < L)
+    (hsmall : a * L ≤ 1 / 2) (n : ℕ) :
+    0 ≤ kantorovichIter a L n ∧ kantorovichIter a L n < kantorovichLower a L ∧
+      kantorovichIter a L n < kantorovichIter a L (n + 1) := by
+  induction n with
+  | zero =>
+    refine ⟨by simp [kantorovichIter_zero], kantorovichLower_pos ha hL hsmall, ?_⟩
+    have hnewton : kantorovichNewton a L 0 = a := by
+      simp only [kantorovichNewton_def, kantorovichMajorant_def]
+      field_simp
+      ring
+    simpa [kantorovichIter_succ, kantorovichIter_zero, hnewton] using ha
+  | succ n ih =>
+    have ht := ih.2.1.trans_le (kantorovichLower_le_inv hL)
+    have hstep := kantorovichNewton_lower_sub hL hsmall ht
+    have hden : 0 < 2 * (1 / L - kantorovichIter a L n) := by
+      have : 0 < 1 / L - kantorovichIter a L n := sub_pos.mpr ht
+      positivity
+    have hpos : 0 < kantorovichLower a L - kantorovichNewton a L (kantorovichIter a L n) := by
+      rw [hstep]
+      exact div_pos (sq_pos_of_pos (sub_pos.mpr ih.2.1)) hden
+    have hlt : kantorovichIter a L (n + 1) < kantorovichLower a L := by
+      simpa [kantorovichIter_succ] using sub_pos.mp hpos
+    refine ⟨ih.1.trans ih.2.2.le, hlt, ?_⟩
+    · have ht1 : kantorovichIter a L (n + 1) < 1 / L :=
+        hlt.trans_le (kantorovichLower_le_inv hL)
+      have hψ : 0 < kantorovichMajorant a L (kantorovichIter a L (n + 1)) := by
+        rw [kantorovichMajorant_eq_mul hL.ne' hsmall]
+        have hlow : kantorovichIter a L (n + 1) - kantorovichLower a L < 0 := sub_neg.mpr hlt
+        have hup : kantorovichIter a L (n + 1) - kantorovichUpper a L < 0 :=
+          sub_neg.mpr (hlt.trans_le (kantorovichLower_le_upper hL))
+        have hhalf : 0 < L / 2 := by positivity
+        have hneg := mul_pos_of_neg_of_neg hlow hup
+        have : (L / 2) * (kantorovichIter a L (n + 1) - kantorovichLower a L) *
+            (kantorovichIter a L (n + 1) - kantorovichUpper a L) =
+            (L / 2) * ((kantorovichIter a L (n + 1) - kantorovichLower a L) *
+              (kantorovichIter a L (n + 1) - kantorovichUpper a L)) := by ring
+        rw [this]
+        exact mul_pos hhalf hneg
+      have hderiv : L * kantorovichIter a L (n + 1) - 1 < 0 := by
+        have hmul : kantorovichIter a L (n + 1) * L < 1 := (lt_div_iff₀ hL).mp ht1
+        rw [mul_comm] at hmul
+        linarith
+      rw [kantorovichIter_succ a L (n + 1), kantorovichNewton_def]
+      linarith [div_neg_of_pos_of_neg hψ hderiv]
+
+private theorem kantorovichIter_lower_sub {a L : ℝ} (ha : 0 < a) (hL : 0 < L)
+    (hsmall : a * L ≤ 1 / 2) (n : ℕ) :
+    kantorovichLower a L - kantorovichIter a L (n + 1) =
+      (kantorovichLower a L - kantorovichIter a L n) ^ 2 /
+        (2 * (1 / L - kantorovichIter a L n)) := by
+  have ht := (kantorovichIter_lt_lower ha hL hsmall n).2.1.trans_le
+    (kantorovichLower_le_inv hL)
+  simpa [kantorovichIter_succ] using kantorovichNewton_lower_sub hL hsmall ht
+
+private theorem one_sub_pow_le_mul {α : ℝ} (hα0 : 0 ≤ α) (hα1 : α ≤ 1) (m : ℕ) :
+    1 - α ^ m ≤ (m : ℝ) * (1 - α) := by
+  induction m with
+  | zero => simp
+  | succ m ih =>
+    calc
+      1 - α ^ (m + 1) = 1 - α ^ m + α ^ m * (1 - α) := by ring
+      _ ≤ (m : ℝ) * (1 - α) + α ^ m * (1 - α) := add_le_add ih le_rfl
+      _ ≤ (m : ℝ) * (1 - α) + 1 * (1 - α) := by
+        gcongr
+        exact pow_le_one₀ hα0 hα1
+      _ = ↑(m + 1) * (1 - α) := by
+        rw [Nat.cast_succ]
+        ring
+
+private theorem sq_div_two_add_mono {d e₁ e₂ : ℝ} (hd : 0 ≤ d) (he₁ : 0 ≤ e₁) (hle : e₁ ≤ e₂) :
+    e₁ ^ 2 / (2 * (d + e₁)) ≤ e₂ ^ 2 / (2 * (d + e₂)) := by
+  have he₂ : 0 ≤ e₂ := le_trans he₁ hle
+  have hsq : e₁ * e₁ ≤ e₂ * e₂ := mul_self_le_mul_self he₁ hle
+  have hmul : e₁ ^ 2 * (d + e₂) ≤ e₂ ^ 2 * (d + e₁) := by
+    calc
+      e₁ ^ 2 * (d + e₂) = e₁ * e₁ * d + e₁ * (e₁ * e₂) := by ring
+      _ ≤ e₂ * e₂ * d + e₁ * (e₂ * e₂) := by
+        refine add_le_add (mul_le_mul_of_nonneg_right hsq hd) ?_
+        exact mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_right hle he₂) he₁
+      _ = e₂ ^ 2 * (d + e₁) := by ring
+  by_cases h0 : d + e₁ = 0
+  · have he0 : e₁ = 0 := by linarith
+    rw [he0, zero_pow (by decide), zero_div]
+    exact div_nonneg (sq_nonneg _) (by linarith [h0, hle])
+  · have hsum1 : 0 < d + e₁ := lt_of_le_of_ne (by linarith) (Ne.symm h0)
+    have hsum2 : 0 < d + e₂ := by linarith
+    rw [div_le_div_iff₀ (by positivity : 0 < 2 * (d + e₁)) (by positivity : 0 < 2 * (d + e₂))]
+    calc
+      e₁ ^ 2 * (2 * (d + e₂)) = 2 * (e₁ ^ 2 * (d + e₂)) := by ring
+      _ ≤ 2 * (e₂ ^ 2 * (d + e₁)) := mul_le_mul_of_nonneg_left hmul zero_le_two
+      _ = e₂ ^ 2 * (2 * (d + e₁)) := by ring
+
+private theorem kantorovichBound_succ_le {r α : ℝ} (hr : 0 < r) (hα0 : 0 ≤ α) (hα1 : α ≤ 1)
+    (n : ℕ) :
+    (r / 2 ^ n * α ^ (2 ^ n)) ^ 2 / (2 * (r * (1 - α) + r / 2 ^ n * α ^ (2 ^ n))) ≤
+      r / 2 ^ (n + 1) * α ^ (2 ^ (n + 1)) := by
+  set p := α ^ (2 ^ n) with hp
+  set q := (2 : ℝ) ^ n with hqdef
+  have hq : 0 < q := by positivity
+  have hgap : 0 ≤ q * (1 - α) - (1 - p) := by
+    have hkey := one_sub_pow_le_mul hα0 hα1 (2 ^ n)
+    have hcast : ((2 ^ n : ℕ) : ℝ) = q := by
+      rw [hqdef, Nat.cast_pow]
+      rfl
+    rw [← hp, hcast] at hkey
+    linarith
+  have hden : 0 < r * (1 - α) + r * p / q := by
+    by_cases hα : α = 1
+    · have hp1 : p = 1 := by simp [hp, hα]
+      simp [hα, hp1]
+      positivity
+    · have : 0 < 1 - α := sub_pos.mpr (lt_of_le_of_ne hα1 hα)
+      positivity
+  have hden2 : 0 < 2 * (r * (1 - α) + r * p / q) := by positivity
+  have hBn : r / 2 ^ n * α ^ (2 ^ n) = r * p / q := by
+    rw [hp, hqdef]
+    ring
+  have hsucc : r / 2 ^ (n + 1) * α ^ (2 ^ (n + 1)) = r * p ^ 2 / (q * 2) := by
+    have h2 : (2 : ℝ) ^ (n + 1) = q * 2 := by rw [pow_succ, hqdef, mul_comm]
+    have hαpow : α ^ (2 ^ (n + 1)) = p ^ 2 := by
+      rw [pow_succ, pow_mul, hp]
+    rw [h2, hαpow]
+    ring
+  rw [hBn, hsucc, div_le_iff₀ hden2]
+  field_simp
+  nlinarith [hgap, sq_nonneg (r * p)]
+
+private theorem kantorovichIter_error_le {a L : ℝ} (ha : 0 < a) (hL : 0 < L)
+    (hsmall : a * L ≤ 1 / 2) (n : ℕ) :
+    kantorovichLower a L - kantorovichIter a L n ≤
+      (1 / L) / 2 ^ n * (kantorovichLower a L * L) ^ (2 ^ n) := by
+  have hr : 0 < 1 / L := div_pos one_pos hL
+  set r := 1 / L with hrdef
+  set α := kantorovichLower a L * L with hαdef
+  have hα0 : 0 ≤ α := by
+    have := (kantorovichLower_pos ha hL hsmall).le
+    positivity
+  have hα1 : α ≤ 1 := by
+    rw [hαdef, kantorovichLower_def]
+    field_simp
+    have hδ : 0 ≤ Real.sqrt (1 - 2 * a * L) := Real.sqrt_nonneg _
+    linarith
+  have hd : r * (1 - α) = r - kantorovichLower a L := by
+    rw [hαdef, hrdef]
+    field_simp
+  induction n with
+  | zero =>
+    simp only [kantorovichIter_zero, sub_zero, pow_zero, pow_one, div_one]
+    rw [hαdef, hrdef]
+    field_simp
+    exact le_rfl
+  | succ n ih =>
+    have he : 0 ≤ kantorovichLower a L - kantorovichIter a L n :=
+      sub_nonneg.mpr (kantorovichIter_lt_lower ha hL hsmall n).2.1.le
+    have hrec := kantorovichIter_lower_sub ha hL hsmall n
+    have hshift : r - kantorovichIter a L n =
+        r * (1 - α) + (kantorovichLower a L - kantorovichIter a L n) := by
+      linear_combination -hd
+    calc
+      kantorovichLower a L - kantorovichIter a L (n + 1) =
+          (kantorovichLower a L - kantorovichIter a L n) ^ 2 /
+            (2 * (r - kantorovichIter a L n)) := by
+        simpa [r] using hrec
+      _ = (kantorovichLower a L - kantorovichIter a L n) ^ 2 /
+            (2 * (r * (1 - α) + (kantorovichLower a L - kantorovichIter a L n))) := by
+        rw [hshift]
+      _ ≤ (r / 2 ^ n * α ^ (2 ^ n)) ^ 2 /
+            (2 * (r * (1 - α) + r / 2 ^ n * α ^ (2 ^ n))) :=
+        sq_div_two_add_mono (mul_nonneg hr.le (sub_nonneg.mpr hα1)) he ih
+      _ ≤ r / 2 ^ (n + 1) * α ^ (2 ^ (n + 1)) :=
+        kantorovichBound_succ_le hr hα0 hα1 n
+
+private theorem tendsto_kantorovichBound {r α : ℝ} (hr : 0 ≤ r) (hα0 : 0 ≤ α) (hα1 : α ≤ 1) :
+    Tendsto (fun n : ℕ => r / 2 ^ n * α ^ (2 ^ n)) atTop (nhds 0) := by
+  have hle (n : ℕ) : r / 2 ^ n * α ^ (2 ^ n) ≤ r * (1 / 2) ^ n := by
+    have hpow : α ^ (2 ^ n) ≤ 1 := pow_le_one₀ hα0 hα1
+    calc
+      r / 2 ^ n * α ^ (2 ^ n) ≤ r / 2 ^ n * 1 := by gcongr
+      _ = r * (1 / 2) ^ n := by
+        rw [mul_one, div_eq_mul_inv, ← one_div, ← one_div_pow]
+  refine squeeze_zero (fun n => by positivity) hle ?_
+  simpa using
+    (tendsto_pow_atTop_nhds_zero_of_lt_one (by norm_num : (0 : ℝ) ≤ 1 / 2)
+      (by norm_num : (1 : ℝ) / 2 < 1)).const_mul r
+
+/-- The quadratic Taylor remainder along a segment, with the derivative controlled on the open
+segment and the map continuous up to the endpoint. -/
+private theorem norm_segment_taylor_le {F : Type*} [NormedAddCommGroup F] [NormedSpace ℝ F]
+    {f : E → F} {u d : E} {c : ℝ}
+    (hcont : ContinuousOn (fun s : ℝ => f (u + s • d)) (Icc (0 : ℝ) 1))
+    (hf : ∀ s ∈ Ioo (0 : ℝ) 1, DifferentiableAt ℝ f (u + s • d))
+    (hLip : ∀ s ∈ Ioo (0 : ℝ) 1,
+      ‖fderiv ℝ f (u + s • d) - fderiv ℝ f u‖ ≤ c * s * ‖d‖) :
+    ‖f (u + d) - f u - fderiv ℝ f u d‖ ≤ (c / 2) * ‖d‖ ^ 2 := by
+  let e : ℝ → F := fun s => f (u + s • d) - f u - s • (fderiv ℝ f u) d
+  let C := c * ‖d‖ ^ 2
+  have hcont_e : ContinuousOn e (Icc (0 : ℝ) 1) :=
+    (hcont.sub continuousOn_const).sub
+      (continuous_id.smul continuous_const).continuousOn
+  have hdiff : DifferentiableOn ℝ e (Ioo (0 : ℝ) 1) := by
+    intro s hs
+    have hline : HasDerivAt (fun t : ℝ => u + t • d) d s := by
+      simpa [one_smul] using ((hasDerivAt_id s).smul_const d).const_add u
+    have hf' := (hf s hs).hasFDerivAt.comp_hasDerivAt s hline
+    exact ((hf'.sub_const (f u)).fun_sub
+      ((hasDerivAt_id s).smul_const ((fderiv ℝ f u) d))).differentiableAt.differentiableWithinAt
+  have hspeed : ∀ s ∈ Ioo (0 : ℝ) 1, ‖deriv e s‖ ≤ C * s := by
+    intro s hs
+    have hline : HasDerivAt (fun t : ℝ => u + t • d) d s := by
+      simpa [one_smul] using ((hasDerivAt_id s).smul_const d).const_add u
+    have hf' := (hf s hs).hasFDerivAt.comp_hasDerivAt s hline
+    have hde : HasDerivAt e ((fderiv ℝ f (u + s • d) - fderiv ℝ f u) d) s := by
+      simpa [e] using (hf'.sub_const (f u)).fun_sub
+        ((hasDerivAt_id s).smul_const ((fderiv ℝ f u) d))
+    rw [hde.deriv]
+    calc
+      _ ≤ ‖fderiv ℝ f (u + s • d) - fderiv ℝ f u‖ * ‖d‖ :=
+        ContinuousLinearMap.le_opNorm _ _
+      _ ≤ (c * s * ‖d‖) * ‖d‖ := mul_le_mul_of_nonneg_right (hLip s hs) (norm_nonneg _)
+      _ = C * s := by
+        dsimp only [C]
+        ring
+  have hint := norm_sub_le_integral_of_norm_deriv_le_of_le (B := fun s : ℝ => C * s) zero_le_one
+    hcont_e hdiff (Filter.Eventually.of_forall hspeed)
+    ((continuous_const.mul continuous_id).intervalIntegrable 0 1)
+  rw [intervalIntegral.integral_const_mul, integral_id, one_pow, zero_pow (by decide),
+    sub_zero] at hint
+  have he0 : e 0 = 0 := by simp [e]
+  have he1 : e 1 = f (u + d) - f u - fderiv ℝ f u d := by simp [e]
+  rw [he0, he1, sub_zero] at hint
+  linarith
+/-- One Newton step of the majorant advances by `ψ(t) / (1 - L * t)`. -/
+private theorem kantorovichNewton_sub (a L t : ℝ) :
+    kantorovichNewton a L t - t = kantorovichMajorant a L t / (1 - L * t) := by
+  have hneg : L * t - 1 = -(1 - L * t) := by ring
+  rw [kantorovichNewton_def, hneg, div_neg, sub_neg_eq_add]
+  abel
+
+/-- The quadratic Taylor remainder between two points of an open ball on which `f'` is
+`c`-Lipschitz. -/
+private theorem norm_sub_taylor_ball {F : Type*} [NormedAddCommGroup F] [NormedSpace ℝ F]
+    {f : E → F} {z x y : E} {c R : ℝ} (hx : x ∈ Metric.ball z R) (hy : y ∈ Metric.ball z R)
+    (hf : ∀ w ∈ Metric.ball z R, DifferentiableAt ℝ f w)
+    (hLip : ∀ u ∈ Metric.ball z R, ∀ v ∈ Metric.ball z R,
+      ‖fderiv ℝ f u - fderiv ℝ f v‖ ≤ c * ‖u - v‖) :
+    ‖f y - f x - (fderiv ℝ f x) (y - x)‖ ≤ (c / 2) * ‖y - x‖ ^ 2 := by
+  let d := y - x
+  let γ : ℝ → E := fun s ↦ x + s • d
+  let e : ℝ → F := fun s ↦ f (γ s) - f x - s • (fderiv ℝ f x) d
+  have hmem (s : ℝ) (hs : s ∈ Icc (0 : ℝ) 1) : γ s ∈ Metric.ball z R := by
+    have hseg : γ s ∈ segment ℝ x y := by
+      refine ⟨1 - s, s, sub_nonneg.mpr hs.2, hs.1, by ring, ?_⟩
+      simp only [γ, d, sub_smul, one_smul, smul_sub]
+      abel
+    exact (convex_ball z R).segment_subset hx hy hseg
+  have hd (s : ℝ) (hs : s ∈ Icc (0 : ℝ) 1) :
+      HasDerivAt e ((fderiv ℝ f (γ s) - fderiv ℝ f x) d) s := by
+    have h := HasFDerivAt.hasDerivAt_comp_add_smul (hf _ (hmem s hs)).hasFDerivAt
+    simpa only [e, γ, sub_apply, one_smul, id_eq] using
+      (h.sub_const (f x)).fun_sub ((hasDerivAt_id s).smul_const ((fderiv ℝ f x) d))
+  have hC (s : ℝ) (hs : s ∈ Icc (0 : ℝ) 1) :
+      ‖(fderiv ℝ f (γ s) - fderiv ℝ f x) d‖ ≤ c * ‖d‖ ^ 2 * s := by
+    have hpath : ‖γ s - x‖ = s * ‖d‖ := by
+      simp only [γ, add_sub_cancel_left, norm_smul, Real.norm_eq_abs, abs_of_nonneg hs.1]
+    calc
+      _ ≤ ‖fderiv ℝ f (γ s) - fderiv ℝ f x‖ * ‖d‖ := ContinuousLinearMap.le_opNorm _ _
+      _ ≤ (c * ‖γ s - x‖) * ‖d‖ :=
+        mul_le_mul_of_nonneg_right (hLip _ (hmem s hs) _ hx) (norm_nonneg _)
+      _ = c * ‖d‖ ^ 2 * s := by rw [hpath]; ring
+  have herr := norm_sub_endpoints_le_half hd hC
+  have he0 : e 0 = 0 := by simp [e, γ]
+  have he1 : e 1 = f y - f x - (fderiv ℝ f x) d := by simp [e, γ, d]
+  rw [he0, he1, sub_zero] at herr
+  simpa [d, div_eq_mul_inv, mul_comm, mul_left_comm, mul_assoc] using herr
+
+/-- A derivative within distance `t` of an invertible derivative stays invertible, with an
+explicit bound on the composed inverse. -/
+private theorem bijective_and_norm_newtonStep [CompleteSpace E] {F : Type*}
+    [NormedAddCommGroup F] [NormedSpace ℝ F] {f : E → F} {x₀ x : E} {b c t : ℝ}
+    (D : E ≃L[ℝ] F) (hD : HasFDerivAt f (D : E →L[ℝ] F) x₀)
+    (hb : 0 ≤ b) (hq : b * c * t < 1) (hinv : ‖(D.symm : F →L[ℝ] E)‖ ≤ b)
+    (hx : ‖x - x₀‖ ≤ t) (hc : 0 ≤ c)
+    (hLip : ‖fderiv ℝ f x - fderiv ℝ f x₀‖ ≤ c * ‖x - x₀‖) :
+    Function.Bijective (fderiv ℝ f x) ∧ ∀ v, ‖v‖ ≤ (1 / (1 - b * c * t)) *
+      ‖(D.symm : F →L[ℝ] E) ((fderiv ℝ f x) v)‖ := by
+  set A := (D.symm : F →L[ℝ] E).comp (fderiv ℝ f x)
+  set q := b * c * t
+  have hDx : fderiv ℝ f x₀ = (D : E →L[ℝ] F) := hD.fderiv
+  have hA : ‖A - ContinuousLinearMap.id ℝ E‖ ≤ q := by
+    have hsub : A - ContinuousLinearMap.id ℝ E =
+        (D.symm : F →L[ℝ] E).comp (fderiv ℝ f x - (D : E →L[ℝ] F)) := by
+      ext v
+      simp only [A, sub_apply, ContinuousLinearMap.comp_apply,
+        ContinuousLinearMap.id_apply, map_sub, ContinuousLinearEquiv.coe_coe,
+        ContinuousLinearEquiv.symm_apply_apply]
+    rw [hsub]
+    calc
+      _ ≤ ‖(D.symm : F →L[ℝ] E)‖ * ‖fderiv ℝ f x - (D : E →L[ℝ] F)‖ :=
+        (D.symm : F →L[ℝ] E).opNorm_comp_le _
+      _ ≤ b * (c * ‖x - x₀‖) := by
+        rw [← hDx]
+        exact mul_le_mul hinv hLip (norm_nonneg _) hb
+      _ ≤ b * (c * t) :=
+        mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_left hx hc) hb
+      _ = q := by
+        dsimp only [q]
+        ring
+  have hC : ‖((ContinuousLinearEquiv.refl ℝ E).symm : E →L[ℝ] E)‖ ≤ 1 := by
+    rw [ContinuousLinearEquiv.refl_symm, ContinuousLinearEquiv.coe_refl]
+    exact ContinuousLinearMap.norm_id_le
+  have hperturb : 1 * ‖A - (ContinuousLinearEquiv.refl ℝ E : E →L[ℝ] E)‖ ≤ q := by
+    rw [ContinuousLinearEquiv.coe_refl, one_mul]
+    exact hA
+  obtain ⟨hAb, hv⟩ := bijective_and_norm_le_of_inverse_perturbation
+    (ContinuousLinearEquiv.refl ℝ E) A hC hq hperturb
+  refine ⟨(Function.Bijective.of_comp_iff' D.symm.bijective (⇑(fderiv ℝ f x))).mp ?_, fun v ↦ ?_⟩
+  · convert hAb using 1
+    ext v
+    simp [A, ContinuousLinearMap.comp_apply]
+  · simpa [A, ContinuousLinearMap.comp_apply] using hv v
+
+section KantorovichBanach
+
+variable [CompleteSpace E] {F : Type*} [NormedAddCommGroup F] [NormedSpace ℝ F]
+  {f : E → F} {x₀ : E} {a b c : ℝ}
+/-- The Newton correction is at most the corresponding majorant step. -/
+private theorem norm_newton_increment_le (D : E ≃L[ℝ] F)
+    (hD : HasFDerivAt f (D : E →L[ℝ] F) x₀) (hb : 0 < b) (hc : 0 < c)
+    (hinv : ‖(D.symm : F →L[ℝ] E)‖ ≤ b) {x : E} {t : ℝ}
+    (hLip : ‖fderiv ℝ f x - fderiv ℝ f x₀‖ ≤ c * ‖x - x₀‖)
+    (ht : t < 1 / (b * c)) (hx : ‖x - x₀‖ ≤ t)
+    (hg : ‖(D.symm : F →L[ℝ] E) (f x)‖ ≤ kantorovichMajorant a (b * c) t) :
+    ‖newtonStep f x - x‖ ≤ kantorovichNewton a (b * c) t - t := by
+  have hL : 0 < b * c := mul_pos hb hc
+  have hq : b * c * t < 1 := by
+    rw [mul_comm]
+    exact (lt_div_iff₀ hL).mp ht
+  obtain ⟨hbij, hv⟩ := bijective_and_norm_newtonStep D hD hb.le hq hinv hx hc.le hLip
+  have hsolve := fderiv_sub_newtonStep (x := x) hbij.2
+  have hle : ‖x - newtonStep f x‖ ≤
+      (1 / (1 - b * c * t)) * kantorovichMajorant a (b * c) t := by
+    calc
+      ‖x - newtonStep f x‖ ≤ (1 / (1 - b * c * t)) *
+          ‖(D.symm : F →L[ℝ] E) ((fderiv ℝ f x) (x - newtonStep f x))‖ := hv _
+      _ = (1 / (1 - b * c * t)) * ‖(D.symm : F →L[ℝ] E) (f x)‖ := by rw [hsolve]
+      _ ≤ (1 / (1 - b * c * t)) * kantorovichMajorant a (b * c) t :=
+        mul_le_mul_of_nonneg_left hg (by positivity)
+  rw [norm_sub_rev] at hle
+  refine hle.trans_eq ?_
+  rw [kantorovichNewton_sub, div_eq_mul_inv, mul_comm]
+  ring
+
+omit [CompleteSpace E] in
+private theorem norm_symm_newtonImage_le {b c δ : ℝ} (D : E ≃L[ℝ] F) (hc : 0 ≤ c)
+    (hinv : ‖(D.symm : F →L[ℝ] E)‖ ≤ b) {x : E}
+    (hbij : Function.Bijective (fderiv ℝ f x))
+    (hTay : ‖f (newtonStep f x) - f x - (fderiv ℝ f x) (newtonStep f x - x)‖ ≤
+      (c / 2) * ‖newtonStep f x - x‖ ^ 2)
+    (hstep : ‖newtonStep f x - x‖ ≤ δ) :
+    ‖(D.symm : F →L[ℝ] E) (f (newtonStep f x))‖ ≤ (b * c / 2) * δ ^ 2 := by
+  set x' := newtonStep f x
+  have hsolve := fderiv_sub_newtonStep (x := x) hbij.2
+  have hA : (fderiv ℝ f x) (x' - x) = -f x := by rw [← neg_sub, map_neg, hsolve]
+  have hrem : (D.symm : F →L[ℝ] E) (f x' - f x - (fderiv ℝ f x) (x' - x)) =
+      (D.symm : F →L[ℝ] E) (f x') := by
+    rw [map_sub, map_sub, hA, map_neg, sub_neg_eq_add, sub_add_cancel]
+  have hsq : ‖x' - x‖ ^ 2 ≤ δ ^ 2 := pow_le_pow_left₀ (norm_nonneg _) hstep 2
+  have hb0 : 0 ≤ b := (norm_nonneg _).trans hinv
+  calc
+    ‖(D.symm : F →L[ℝ] E) (f x')‖ =
+        ‖(D.symm : F →L[ℝ] E) (f x' - f x - (fderiv ℝ f x) (x' - x))‖ := by rw [hrem]
+    _ ≤ ‖(D.symm : F →L[ℝ] E)‖ * ‖f x' - f x - (fderiv ℝ f x) (x' - x)‖ :=
+      ContinuousLinearMap.le_opNorm _ _
+    _ ≤ b * ((c / 2) * ‖x' - x‖ ^ 2) := mul_le_mul hinv hTay (norm_nonneg _) hb0
+    _ = (b * c / 2) * ‖x' - x‖ ^ 2 := by ring
+    _ ≤ (b * c / 2) * δ ^ 2 := mul_le_mul_of_nonneg_left hsq (by positivity)
+
+private theorem norm_symm_iterate_le (D : E ≃L[ℝ] F)
+    (hD : HasFDerivAt f (D : E →L[ℝ] F) x₀) (ha : 0 < a) (hb : 0 < b) (hc : 0 < c)
+    (hsmall : a * b * c ≤ 1 / 2) (hinit : ‖D.symm (f x₀)‖ ≤ a)
+    (hinv : ‖(D.symm : F →L[ℝ] E)‖ ≤ b)
+    (hf : ∀ x ∈ Metric.ball x₀ (1 / (b * c)), DifferentiableAt ℝ f x)
+    (hLip : ∀ x ∈ Metric.ball x₀ (1 / (b * c)), ∀ y ∈ Metric.ball x₀ (1 / (b * c)),
+      ‖fderiv ℝ f x - fderiv ℝ f y‖ ≤ c * ‖x - y‖) (n : ℕ) :
+    ‖(newtonStep f)^[n] x₀ - x₀‖ ≤ kantorovichIter a (b * c) n ∧
+      ‖(D.symm : F →L[ℝ] E) (f ((newtonStep f)^[n] x₀))‖ ≤
+        kantorovichMajorant a (b * c) (kantorovichIter a (b * c) n) := by
+  have hL : 0 < b * c := mul_pos hb hc
+  have hsmallL : a * (b * c) ≤ 1 / 2 := by simpa [mul_assoc] using hsmall
+  induction n with
+  | zero =>
+    refine ⟨by simp [Function.iterate_zero_apply, kantorovichIter_zero], ?_⟩
+    simpa [kantorovichIter_zero, kantorovichMajorant_def] using hinit
+  | succ n ih =>
+    set x := (newtonStep f)^[n] x₀
+    set t := kantorovichIter a (b * c) n
+    set x' := newtonStep f x
+    set t' := kantorovichNewton a (b * c) t
+    have hiter : x' = (newtonStep f)^[n + 1] x₀ := by
+      simp [x, x', Function.iterate_succ_apply']
+    have ht' : t' = kantorovichIter a (b * c) (n + 1) := by simp [t, t']
+    have htlt : t < 1 / (b * c) :=
+      (kantorovichIter_lt_lower ha hL hsmallL n).2.1.trans_le (kantorovichLower_le_inv hL)
+    have hxball : x ∈ Metric.ball x₀ (1 / (b * c)) :=
+      mem_ball_iff_norm.mpr (lt_of_le_of_lt ih.1 htlt)
+    have hstep := norm_newton_increment_le D hD hb hc hinv
+      (hLip x hxball x₀ (Metric.mem_ball_self (div_pos one_pos hL))) htlt ih.1 ih.2
+    have htri : ‖x' - x₀‖ ≤ t' := by
+      calc
+        ‖x' - x₀‖ ≤ ‖x' - x‖ + ‖x - x₀‖ := by
+          simpa [sub_add_sub_cancel] using norm_add_le (x' - x) (x - x₀)
+        _ ≤ (t' - t) + t := add_le_add hstep ih.1
+        _ = t' := by ring
+    have ht'lt : t' < 1 / (b * c) := by
+      have hden : 0 < 2 * (1 / (b * c) - t) := by
+        have : 0 < 1 / (b * c) - t := sub_pos.mpr htlt
+        positivity
+      have hpos : 0 < kantorovichLower a (b * c) - t' := by
+        rw [kantorovichNewton_lower_sub hL hsmallL htlt]
+        exact div_pos (sq_pos_of_pos
+          (sub_pos.mpr (kantorovichIter_lt_lower ha hL hsmallL n).2.1)) hden
+      exact (sub_pos.mp hpos).trans_le (kantorovichLower_le_inv hL)
+    have hx'ball : x' ∈ Metric.ball x₀ (1 / (b * c)) :=
+      mem_ball_iff_norm.mpr (htri.trans_lt ht'lt)
+    have hLipx := hLip x hxball x₀ (Metric.mem_ball_self (div_pos one_pos hL))
+    have hq : (b * c) * t < 1 := by
+      rw [mul_comm]
+      exact (lt_div_iff₀ hL).mp htlt
+    have hbij := (bijective_and_norm_newtonStep D hD hb.le hq hinv ih.1 hc.le hLipx).1
+    have hg' := norm_symm_newtonImage_le D hc.le hinv hbij
+      (norm_sub_taylor_ball hxball hx'ball hf hLip) hstep
+    have hψ : kantorovichMajorant a (b * c) t' = (b * c / 2) * (t' - t) ^ 2 := by
+      simpa [t'] using kantorovichMajorant_newton (a := a) (L := b * c) (t := t) hq.ne
+    refine ⟨by simpa [hiter, ht'] using htri, ?_⟩
+    calc
+      ‖(D.symm : F →L[ℝ] E) (f ((newtonStep f)^[n + 1] x₀))‖ =
+          ‖(D.symm : F →L[ℝ] E) (f x')‖ := by rw [hiter]
+      _ ≤ (b * c / 2) * (t' - t) ^ 2 := hg'
+      _ = kantorovichMajorant a (b * c) (kantorovichIter a (b * c) (n + 1)) := by
+        rw [← ht', hψ]
+
+end KantorovichBanach
 
 /-- **Gap 8.6.** The Newton--Kantorovich majorant gives a root and a quantitative
 iteration bound. Continuity holds on the closed majorant ball, including in the critical case. -/

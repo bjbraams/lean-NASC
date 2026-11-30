@@ -3,7 +3,16 @@ module
 public import Mathlib.Algebra.Polynomial.Derivative
 public import Mathlib.Analysis.Calculus.Taylor
 
+import Mathlib.Algebra.Polynomial.Div
+import Mathlib.Analysis.Calculus.Deriv.Polynomial
 import Mathlib.Analysis.Complex.Polynomial.Basic
+import Mathlib.Analysis.Normed.Ring.InfiniteSum
+import Mathlib.Analysis.RCLike.Lemmas
+import Mathlib.Analysis.SpecialFunctions.ExpDeriv
+import Mathlib.Analysis.SpecialFunctions.Log.Deriv
+import Mathlib.FieldTheory.IsAlgClosed.Basic
+import Mathlib.Topology.Algebra.Polynomial
+import Mathlib.RingTheory.PowerSeries.Inverse
 import NASC.Support.Analysis
 
 /-!
@@ -529,6 +538,810 @@ theorem isZeroStable_iff_bounded_recurrence {k : ℕ}
   · rintro ⟨C, _, hb⟩
     exact isZeroStable_of_recurrence_bound hne (fun u hu hur ↦
       hb u (hd ▸ hu) ((hrec u).mp hur))
+
+/-- Evaluation commutes with a sum indexed by `Fin`. -/
+theorem eval_sum_fin {R : Type*} [CommSemiring R] {n : ℕ} (f : Fin n → R[X]) (x : R) :
+    (∑ j, f j).eval x = ∑ j, (f j).eval x := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Fin.sum_univ_castSucc, eval_add, ih, Fin.sum_univ_castSucc]
+
+/-- `aeval` commutes with a sum indexed by `Fin`. -/
+theorem aeval_sum_fin {R A : Type*} [CommSemiring R] [CommSemiring A] [Algebra R A] {n : ℕ}
+    (f : Fin n → R[X]) (x : A) : aeval x (∑ j, f j) = ∑ j, aeval x (f j) := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Fin.sum_univ_castSucc, map_add (aeval x), ih, Fin.sum_univ_castSucc]
+
+/-- Cayley image of a multistep coefficient vector, scaled by `2⁻¹ ^ k`. -/
+def multistepCayley {k : ℕ} (c : Fin (k + 1) → ℝ) : ℝ[X] :=
+  C ((2 : ℝ)⁻¹ ^ k) * ∑ j, C (c j) * (1 - X) ^ (k - j.val) * (1 + X) ^ j.val
+
+/-- The defining formula of `multistepCayley`. -/
+theorem multistepCayley_def {k : ℕ} (c : Fin (k + 1) → ℝ) :
+    multistepCayley c =
+      C ((2 : ℝ)⁻¹ ^ k) * ∑ j, C (c j) * (1 - X) ^ (k - j.val) * (1 + X) ^ j.val := by
+  rfl
+
+/-- Evaluation of one binomial factor of the Cayley image at the origin. -/
+theorem eval_derivative_cayleyFactor_zero (m n : ℕ) :
+    (derivative ((1 - X) ^ m * (1 + X) ^ n : ℝ[X])).eval 0 = (n : ℝ) - m := by
+  have hsub : derivative (1 - X : ℝ[X]) = -1 := by
+    rw [derivative_sub, derivative_one, derivative_X, zero_sub]
+  have hadd : derivative (1 + X : ℝ[X]) = 1 := by
+    rw [derivative_add, derivative_one, derivative_X, zero_add]
+  rw [derivative_mul, derivative_pow, derivative_pow, hsub, hadd]
+  simp only [eval_add, eval_mul, eval_C, eval_pow, eval_neg, eval_one, eval_sub, eval_X,
+    sub_zero, add_zero, one_pow, one_mul, mul_one]
+  ring
+
+/-- The derivative of the Cayley image at the origin. -/
+theorem eval_derivative_multistepCayley_zero {k : ℕ} (c : Fin (k + 1) → ℝ) :
+    (multistepCayley c).derivative.eval 0 =
+      (2 : ℝ)⁻¹ ^ k * ∑ j, c j * (2 * (j.val : ℝ) - k) := by
+  rw [multistepCayley, derivative_C_mul, derivative_sum, eval_mul, eval_C, eval_sum_fin]
+  refine congrArg (fun t => (2 : ℝ)⁻¹ ^ k * t) (Finset.sum_congr rfl fun j _ => ?_)
+  rw [mul_assoc, derivative_C_mul, eval_mul, eval_C, eval_derivative_cayleyFactor_zero]
+  have hj : j.val ≤ k := Nat.lt_succ_iff.mp j.isLt
+  rw [Nat.cast_sub hj]
+  ring
+
+/-- The Cayley image at `0` is the normalized sum of the coefficients. -/
+theorem eval_multistepCayley_zero {k : ℕ} (c : Fin (k + 1) → ℝ) :
+    (multistepCayley c).eval 0 = (2 : ℝ)⁻¹ ^ k * ∑ j, c j := by
+  rw [multistepCayley, eval_mul, eval_C, eval_sum_fin]
+  refine congrArg (fun t => (2 : ℝ)⁻¹ ^ k * t) (Finset.sum_congr rfl fun j _ => ?_)
+  simp [eval_mul, eval_C, eval_pow, eval_sub, eval_add, eval_one, eval_X]
+
+/-- The Cayley image at `1` is the leading coefficient. -/
+theorem eval_multistepCayley_one {k : ℕ} (c : Fin (k + 1) → ℝ) :
+    (multistepCayley c).eval 1 = c (Fin.last k) := by
+  rw [multistepCayley, eval_mul, eval_C, eval_sum_fin]
+  have hlast : Fin.last k ∈ (Finset.univ : Finset (Fin (k + 1))) := Finset.mem_univ _
+  rw [Finset.sum_eq_single_of_mem (Fin.last k) hlast]
+  · simp [Fin.val_last, eval_mul, eval_C, eval_pow, eval_sub, eval_add, eval_one, eval_X,
+      Nat.sub_self, pow_zero]
+    have htwo : (1 + 1 : ℝ) = 2 := by norm_num
+    rw [htwo, ← mul_assoc, mul_right_comm, inv_mul_cancel₀ (pow_ne_zero _ two_ne_zero), one_mul]
+  · intro j _ hj
+    have hjv : j.val < k := by
+      have hle : j.val ≤ k := Nat.lt_succ_iff.mp j.isLt
+      have hne : j.val ≠ k := fun hv => hj (Fin.ext (hv.trans (Fin.val_last k).symm))
+      omega
+    simp [eval_mul, eval_C, eval_pow, eval_sub, eval_one, eval_X, sub_self,
+      zero_pow (Nat.sub_ne_zero_of_lt hjv)]
+
+/-- Value of the characteristic polynomial. -/
+theorem aeval_multistepPolynomial {k : ℕ} (a : Fin (k + 1) → ℝ) (ζ : ℂ) :
+    aeval ζ (multistepPolynomial a) = ∑ j, (a j : ℂ) * ζ ^ j.val := by
+  rw [multistepPolynomial, aeval_sum_fin]
+  refine Finset.sum_congr rfl fun j _ => ?_
+  rw [aeval_monomial, Algebra.algebraMap_self_apply]
+
+/-- Value of the derivative of the characteristic polynomial at `1`. -/
+theorem eval_derivative_multistepPolynomial_one {k : ℕ} (a : Fin (k + 1) → ℝ) :
+    (derivative (multistepPolynomial a)).eval 1 = ∑ j, (j.val : ℂ) * (a j : ℂ) := by
+  rw [multistepPolynomial, derivative_sum, eval_sum_fin]
+  refine Finset.sum_congr rfl fun j _ => ?_
+  rw [derivative_monomial, eval_monomial, one_pow, mul_one]
+  ring
+
+/-- Quotient of the Cayley image by its root at the origin. -/
+def multistepOrderQuotient {k : ℕ} (a : Fin (k + 1) → ℝ) : ℝ[X] :=
+  (multistepCayley a).divX
+
+/-- The defining formula of `multistepOrderQuotient`. -/
+theorem multistepOrderQuotient_def {k : ℕ} (a : Fin (k + 1) → ℝ) :
+    multistepOrderQuotient a = (multistepCayley a).divX := by
+  rfl
+
+/-- Vanishing of the coefficient sum makes the Cayley image divisible by `X`. -/
+theorem X_mul_multistepOrderQuotient {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) : X * multistepOrderQuotient a = multistepCayley a := by
+  have h0 : (multistepCayley a).coeff 0 = 0 := by
+    rw [coeff_zero_eq_eval_zero, eval_multistepCayley_zero, hsum, mul_zero]
+  have h := X_mul_divX_add (multistepCayley a)
+  rw [h0, C_0, add_zero] at h
+  simpa [multistepOrderQuotient] using h
+
+/-- Constant term of the order quotient. -/
+theorem eval_multistepOrderQuotient_zero {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) :
+    (multistepOrderQuotient a).eval 0 = (multistepCayley a).derivative.eval 0 := by
+  have hd := congrArg derivative (X_mul_multistepOrderQuotient hsum)
+  rw [derivative_mul, derivative_X] at hd
+  have he := congrArg (fun p : ℝ[X] => p.eval 0) hd
+  simpa [eval_add, eval_mul, eval_one, eval_X] using he
+
+/-- Value of the order quotient at `1`. -/
+theorem eval_multistepOrderQuotient_one {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) :
+    (multistepOrderQuotient a).eval 1 = a (Fin.last k) := by
+  have he := congrArg (fun p : ℝ[X] => p.eval 1) (X_mul_multistepOrderQuotient hsum)
+  rw [eval_mul, eval_X, one_mul, eval_multistepCayley_one] at he
+  exact he
+
+/-- A zero-stable method of order at least zero has nonzero order quotient at `0`. -/
+theorem eval_multistepOrderQuotient_zero_ne_zero {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) (hstab : IsZeroStable (multistepPolynomial a)) :
+    (multistepOrderQuotient a).eval 0 ≠ 0 := by
+  rw [eval_multistepOrderQuotient_zero hsum, eval_derivative_multistepCayley_zero]
+  have hlin : ∑ j, a j * (2 * (j.val : ℝ) - k) = 2 * ∑ j, a j * (j.val : ℝ) := by
+    have hterm (j : Fin (k + 1)) :
+        a j * (2 * (j.val : ℝ) - k) = 2 * (a j * (j.val : ℝ)) - (k : ℝ) * a j := by
+      ring
+    simp_rw [hterm, Finset.sum_sub_distrib, ← Finset.mul_sum]
+    rw [hsum, mul_zero, sub_zero]
+  rw [hlin]
+  have heval : (multistepPolynomial a).eval 1 = 0 := by
+    rw [multistepPolynomial, eval_sum_fin]
+    simp only [eval_monomial, one_pow, mul_one]
+    rw [← Complex.ofReal_sum, hsum, Complex.ofReal_zero]
+  have hder := (hstab.2 1 heval).2 (by simp)
+  rw [eval_derivative_multistepPolynomial_one] at hder
+  simp_rw [mul_comm] at hder
+  have hsumj : ∑ j, a j * (j.val : ℝ) ≠ 0 := by
+    intro h
+    apply hder
+    refine Complex.ext ?_ ?_
+    · rw [Complex.re_sum, Complex.zero_re]
+      have hre : ∑ j, ((a j : ℂ) * (j.val : ℂ)).re = ∑ j, a j * (j.val : ℝ) := by
+        refine Finset.sum_congr rfl fun j _ => ?_
+        rw [Complex.mul_re, Complex.ofReal_re, Complex.ofReal_im, zero_mul, sub_zero]
+        have hnat : ((j.val : ℝ) : ℂ) = (j.val : ℂ) := Complex.ofReal_natCast j.val
+        rw [← hnat, Complex.ofReal_re]
+      rw [hre, h]
+    · rw [Complex.im_sum, Complex.zero_im]
+      refine Finset.sum_eq_zero fun j _ => ?_
+      rw [Complex.mul_im, Complex.ofReal_re, Complex.ofReal_im]
+      have hnat : ((j.val : ℝ) : ℂ) = (j.val : ℂ) := Complex.ofReal_natCast j.val
+      rw [← hnat, Complex.ofReal_im, mul_zero, zero_mul, add_zero]
+  exact mul_ne_zero (pow_ne_zero _ (inv_ne_zero two_ne_zero)) (mul_ne_zero two_ne_zero hsumj)
+
+/-- Real part of the inverse Cayley transform of a point in the closed unit disk. -/
+theorem re_cayleyPreimage_le_zero {ζ : ℂ} (hζ : ‖ζ‖ ≤ 1) (hne : ζ ≠ -1) :
+    ((ζ - 1) / (ζ + 1)).re ≤ 0 := by
+  have hden : ζ + 1 ≠ 0 := fun h => hne (eq_neg_iff_add_eq_zero.mpr h)
+  have hsq : ‖ζ‖ ^ 2 ≤ 1 := by
+    simpa using pow_le_pow_left₀ (norm_nonneg ζ) hζ 2
+  have hnum : ‖ζ‖ ^ 2 - 1 ≤ 0 := by linarith
+  have hpos : 0 < ‖ζ + 1‖ ^ 2 := by
+    rw [sq_pos_iff, norm_ne_zero_iff]
+    exact hden
+  have hre : ((ζ - 1) / (ζ + 1)).re = (‖ζ‖ ^ 2 - 1) / ‖ζ + 1‖ ^ 2 := by
+    rw [Complex.div_re]
+    simp only [Complex.sub_re, Complex.sub_im, Complex.add_re, Complex.add_im, Complex.one_re,
+      Complex.one_im]
+    rw [← add_div, Complex.normSq_eq_norm_sq]
+    congr 1
+    rw [← Complex.normSq_eq_norm_sq, Complex.normSq_apply]
+    ring
+  rw [hre]
+  exact div_nonpos_of_nonpos_of_nonneg hnum (le_of_lt hpos)
+
+/-- The sign pattern `leadingCoeff * coeff` is multiplicative. -/
+theorem mul_leadingCoeff_coeff_nonneg {p q : ℝ[X]}
+    (hp : ∀ n, 0 ≤ p.leadingCoeff * p.coeff n) (hq : ∀ n, 0 ≤ q.leadingCoeff * q.coeff n)
+    (n : ℕ) : 0 ≤ (p * q).leadingCoeff * (p * q).coeff n := by
+  by_cases h : p.leadingCoeff * q.leadingCoeff = 0
+  · rcases mul_eq_zero.mp h with hp0 | hq0
+    · simp [leadingCoeff_eq_zero.mp hp0]
+    · simp [leadingCoeff_eq_zero.mp hq0]
+  · rw [leadingCoeff_mul' h, coeff_mul, Finset.mul_sum]
+    refine Finset.sum_nonneg fun x _ => ?_
+    have hterm :
+        (p.leadingCoeff * q.leadingCoeff) * (p.coeff x.1 * q.coeff x.2) =
+          (p.leadingCoeff * p.coeff x.1) * (q.leadingCoeff * q.coeff x.2) := by
+      ring
+    rw [hterm]
+    exact mul_nonneg (hp x.1) (hq x.2)
+
+/-- A quadratic with nonpositive linear coefficient has nonnegative coefficients. -/
+theorem coeff_nonneg_quadratic_re (a b : ℝ) (ha : 0 ≤ -a) (hb : 0 ≤ b) (n : ℕ) :
+    0 ≤ (X ^ 2 - C a * X + C b : ℝ[X]).coeff n := by
+  let m : ℝ[X] := X ^ 2 - C a * X + C b
+  have hle : m.natDegree ≤ 2 := by
+    have hm : m = X ^ 2 + (C b - C a * X) := by ring
+    rw [hm]
+    refine (natDegree_add_le _ _).trans (max_le ?_ ?_)
+    · simp
+    · refine (natDegree_sub_le _ _).trans (max_le ?_ ?_)
+      · rw [natDegree_C]; omega
+      · refine (natDegree_C_mul_le _ _).trans ?_
+        rw [natDegree_X]; omega
+  have h0 : m.coeff 0 = b := by
+    simp [m, coeff_add, coeff_sub, coeff_X_pow, coeff_C_mul_X, coeff_C]
+  have h1 : m.coeff 1 = -a := by
+    simp [m, coeff_add, coeff_sub, coeff_X_pow, coeff_C_mul_X, coeff_C]
+  have h2 : m.coeff 2 = 1 := by
+    simp [m, coeff_add, coeff_sub, coeff_X_pow, coeff_C_mul_X, coeff_C]
+  rcases n with _ | _ | _ | n
+  · simpa [h0] using hb
+  · simpa [h1] using ha
+  · rw [h2]; exact zero_le_one
+  · rw [coeff_eq_zero_of_natDegree_lt (lt_of_le_of_lt hle (by omega))]
+
+/-- Complex value of the Cayley image. -/
+theorem aeval_multistepCayley {k : ℕ} (a : Fin (k + 1) → ℝ) (z : ℂ) :
+    aeval z (multistepCayley a) =
+      (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) *
+        ∑ j, (a j : ℂ) * (1 - z) ^ (k - j.val) * (1 + z) ^ j.val := by
+  rw [multistepCayley, map_mul (aeval z), aeval_C, aeval_sum_fin]
+  refine congrArg (fun t => (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) * t)
+    (Finset.sum_congr rfl fun j _ => ?_)
+  let φ : ℝ[X] →ₐ[ℝ] ℂ := aeval z
+  rw [map_mul φ, map_mul φ, aeval_C, map_pow φ, map_pow φ, map_sub φ, map_add φ, aeval_one,
+    aeval_X, RCLike.algebraMap_eq_ofReal]
+  rfl
+
+/-- The Cayley image is the characteristic polynomial pulled back by `(1+z)/(1-z)`. -/
+theorem aeval_multistepCayley_eq_scaled {k : ℕ} (a : Fin (k + 1) → ℝ) {z : ℂ}
+    (hz : z ≠ 1) :
+    aeval z (multistepCayley a) =
+      (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) * (1 - z) ^ k *
+        aeval ((1 + z) / (1 - z)) (multistepPolynomial a) := by
+  rw [aeval_multistepCayley, aeval_multistepPolynomial, mul_assoc]
+  have hden : 1 - z ≠ 0 := sub_ne_zero.mpr (Ne.symm hz)
+  refine congrArg (fun t => (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) * t) ?_
+  rw [Finset.mul_sum]
+  refine Finset.sum_congr rfl fun j _ => ?_
+  have hj : j.val ≤ k := Nat.lt_succ_iff.mp j.isLt
+  have hdenj : (1 - z) ^ j.val ≠ 0 := pow_ne_zero _ hden
+  have hinner : (1 + z) ^ j.val =
+      (1 - z) ^ j.val * ((1 + z) ^ j.val / (1 - z) ^ j.val) := by
+    rw [← mul_div_assoc]
+    exact (mul_div_cancel_left₀ ((1 + z) ^ j.val) hdenj).symm
+  have hstep1 : (a j : ℂ) * (1 - z) ^ (k - j.val) * (1 + z) ^ j.val =
+      (a j : ℂ) * (1 - z) ^ (k - j.val) *
+        ((1 - z) ^ j.val * ((1 + z) ^ j.val / (1 - z) ^ j.val)) :=
+    congrArg (fun t => (a j : ℂ) * (1 - z) ^ (k - j.val) * t) hinner
+  have hstep2 : (a j : ℂ) * (1 - z) ^ (k - j.val) *
+        ((1 - z) ^ j.val * ((1 + z) ^ j.val / (1 - z) ^ j.val)) =
+      (1 - z) ^ (k - j.val) * (1 - z) ^ j.val *
+        ((a j : ℂ) * ((1 + z) ^ j.val / (1 - z) ^ j.val)) := by ring
+  have hstep3 : (1 - z) ^ (k - j.val) * (1 - z) ^ j.val *
+        ((a j : ℂ) * ((1 + z) ^ j.val / (1 - z) ^ j.val)) =
+      (1 - z) ^ k * ((a j : ℂ) * ((1 + z) ^ j.val / (1 - z) ^ j.val)) := by
+    rw [← pow_add, Nat.sub_add_cancel hj]
+  have hstep4 : (1 - z) ^ k * ((a j : ℂ) * ((1 + z) ^ j.val / (1 - z) ^ j.val)) =
+      (1 - z) ^ k * ((a j : ℂ) * ((1 + z) / (1 - z)) ^ j.val) := by
+    rw [div_pow]
+  exact hstep1.trans (hstep2.trans (hstep3.trans hstep4))
+
+/-- Every complex root of the order quotient has nonpositive real part. -/
+theorem re_aeval_multistepOrderQuotient_le_zero {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (ha : a (Fin.last k) ≠ 0) (hsum : ∑ j, a j = 0)
+    (hstab : IsZeroStable (multistepPolynomial a)) {z : ℂ}
+    (hz : aeval z (multistepOrderQuotient a) = 0) : z.re ≤ 0 := by
+  have hcay : aeval z (multistepCayley a) = 0 := by
+    rw [← X_mul_multistepOrderQuotient hsum, map_mul (aeval z), aeval_X, hz, mul_zero]
+  have hone : aeval (1 : ℂ) (multistepCayley a) ≠ 0 := by
+    have hreal := aeval_ofReal (K := ℂ) (multistepCayley a) 1
+    rw [RCLike.ofReal_one] at hreal
+    rw [hreal, eval_multistepCayley_one]
+    exact Complex.ofReal_eq_zero.not.mpr ha
+  have hz1 : z ≠ 1 := fun h => hone (h ▸ hcay)
+  have hscaled := aeval_multistepCayley_eq_scaled a hz1
+  rw [hcay, eq_comm] at hscaled
+  have hpow : (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) ≠ 0 :=
+    Complex.ofReal_eq_zero.not.mpr (pow_ne_zero _ (inv_ne_zero two_ne_zero))
+  have hfac : (((2 : ℝ)⁻¹ ^ k : ℝ) : ℂ) * (1 - z) ^ k ≠ 0 :=
+    mul_ne_zero hpow (pow_ne_zero _ (sub_ne_zero.mpr (Ne.symm hz1)))
+  have hρ : aeval ((1 + z) / (1 - z)) (multistepPolynomial a) = 0 :=
+    (mul_eq_zero.mp hscaled).resolve_left hfac
+  let ζ : ℂ := (1 + z) / (1 - z)
+  have heval : (multistepPolynomial a).eval ζ = 0 := by
+    have hcoe := congrFun (coe_aeval_eq_eval ζ) (multistepPolynomial a)
+    exact hcoe.symm.trans hρ
+  have hdisk : ‖ζ‖ ≤ 1 := (hstab.2 ζ heval).1
+  have hζ : ζ ≠ -1 := by
+    intro h
+    have hden : 1 - z ≠ 0 := sub_ne_zero.mpr (Ne.symm hz1)
+    rw [div_eq_iff hden] at h
+    have h1 : (1 : ℂ) + z = -1 + z := by
+      rw [h]
+      ring
+    exact absurd (add_right_cancel h1) (by norm_num)
+  have hzeq : z = (ζ - 1) / (ζ + 1) := by
+    have hden : 1 - z ≠ 0 := sub_ne_zero.mpr (Ne.symm hz1)
+    have hζdef : ζ = (1 + z) / (1 - z) := rfl
+    have hzζ : ζ * (1 - z) = 1 + z := by
+      rw [hζdef, div_mul_cancel₀ _ hden]
+    have hden' : ζ + 1 ≠ 0 := fun h0 => hζ (eq_neg_iff_add_eq_zero.mpr h0)
+    rw [eq_div_iff_mul_eq hden']
+    have hsub : ζ - ζ * z = 1 + z := by
+      rw [← hzζ]
+      ring
+    have haux : z * (ζ + 1) - (ζ - 1) = (1 + z) - (ζ - ζ * z) := by ring
+    rw [← sub_eq_zero, haux, hsub, sub_self]
+  rw [hzeq]
+  exact re_cayleyPreimage_le_zero hdisk hζ
+
+/-- A sum over `Fin` inherits a degree bound. -/
+theorem natDegree_sum_fin_le {n d : ℕ} (f : Fin n → ℝ[X]) :
+    (∀ j, (f j).natDegree ≤ d) → (∑ j, f j).natDegree ≤ d := by
+  induction n with
+  | zero =>
+    intro _
+    simp
+  | succ n ih =>
+    intro h
+    rw [Fin.sum_univ_castSucc]
+    exact (natDegree_add_le _ _).trans
+      (max_le (ih (fun j => f j.castSucc) fun j => h j.castSucc) (h (Fin.last n)))
+
+/-- Degree of one binomial factor of the Cayley image. -/
+theorem natDegree_cayleyFactor_le (m n : ℕ) :
+    ((1 - X) ^ m * (1 + X) ^ n : ℝ[X]).natDegree ≤ m + n := by
+  have hsub : (1 - X : ℝ[X]).natDegree ≤ 1 := by
+    refine (natDegree_sub_le _ _).trans (max_le ?_ ?_)
+    · exact (Eq.le natDegree_one).trans (Nat.zero_le 1)
+    · exact Eq.le natDegree_X
+  have hadd : (1 + X : ℝ[X]).natDegree ≤ 1 := by
+    refine (natDegree_add_le _ _).trans (max_le ?_ ?_)
+    · exact (Eq.le natDegree_one).trans (Nat.zero_le 1)
+    · exact Eq.le natDegree_X
+  refine natDegree_mul_le.trans (Nat.add_le_add ?_ ?_)
+  · have hp : ((1 - X : ℝ[X]) ^ m).natDegree ≤ m * (1 - X : ℝ[X]).natDegree :=
+      natDegree_pow_le
+    have hmul := Nat.mul_le_mul_left m hsub
+    rw [mul_one] at hmul
+    exact hp.trans hmul
+  · have hp : ((1 + X : ℝ[X]) ^ n).natDegree ≤ n * (1 + X : ℝ[X]).natDegree :=
+      natDegree_pow_le
+    have hmul := Nat.mul_le_mul_left n hadd
+    rw [mul_one] at hmul
+    exact hp.trans hmul
+
+/-- The Cayley image has degree at most the step count. -/
+theorem natDegree_multistepCayley_le {k : ℕ} (c : Fin (k + 1) → ℝ) :
+    (multistepCayley c).natDegree ≤ k := by
+  rw [multistepCayley]
+  refine (natDegree_C_mul_le _ _).trans ?_
+  refine natDegree_sum_fin_le _ fun j => ?_
+  rw [mul_assoc]
+  refine natDegree_mul_le.trans ?_
+  rw [natDegree_C, zero_add]
+  have hj : j.val ≤ k := Nat.lt_succ_iff.mp j.isLt
+  exact (natDegree_cayleyFactor_le (k - j.val) j.val).trans (by omega)
+
+/-- The order quotient has degree at most `k - 1`. -/
+theorem natDegree_multistepOrderQuotient_le {k : ℕ} (a : Fin (k + 1) → ℝ) :
+    (multistepOrderQuotient a).natDegree ≤ k - 1 := by
+  rw [multistepOrderQuotient, natDegree_divX_eq_natDegree_tsub_one]
+  exact Nat.sub_le_sub_right (natDegree_multistepCayley_le a) 1
+
+/-- A real linear factor with nonpositive root has the Dahlquist sign pattern. -/
+theorem leadingCoeff_coeff_nonneg_X_sub_C (r : ℝ) (hr : r ≤ 0) (n : ℕ) :
+    0 ≤ (X - C r : ℝ[X]).leadingCoeff * (X - C r).coeff n := by
+  rw [leadingCoeff_X_sub_C, one_mul]
+  rcases n with _ | _ | n
+  · rw [coeff_sub, coeff_X, coeff_C]
+    simpa using neg_nonneg.mpr hr
+  · rw [coeff_sub, coeff_X, coeff_C]
+    simp
+  · rw [coeff_eq_zero_of_natDegree_lt (by rw [natDegree_X_sub_C]; omega)]
+
+/-- The real quadratic attached to a complex number is monic of degree two. -/
+theorem monic_quadratic_re (a b : ℝ) :
+    (X ^ 2 - C a * X + C b : ℝ[X]).Monic := by
+  have hform : X ^ 2 - C a * X + C b = X ^ 2 - (C a * X - C b) := by ring
+  rw [hform]
+  refine monic_X_pow_sub ?_
+  by_cases h0 : (C a * X - C b : ℝ[X]) = 0
+  · rw [h0, degree_zero]
+    exact WithBot.bot_lt_coe 2
+  · rw [← natDegree_lt_iff_degree_lt h0]
+    have hle : (C a * X - C b).natDegree ≤ 1 := by
+      refine (natDegree_sub_le _ _).trans (max_le ?_ ?_)
+      · exact (natDegree_C_mul_le _ _).trans (Eq.le natDegree_X)
+      · exact (Eq.le (natDegree_C _)).trans (Nat.zero_le 1)
+    exact Nat.lt_succ_of_le hle
+
+/-- Degree of the real quadratic attached to a complex number. -/
+theorem natDegree_quadratic_re (a b : ℝ) :
+    (X ^ 2 - C a * X + C b : ℝ[X]).natDegree = 2 := by
+  have hform : X ^ 2 - C a * X + C b = X ^ 2 + (C b - C a * X) := by ring
+  have hle : (C b - C a * X).natDegree ≤ 1 := by
+    refine (natDegree_sub_le _ _).trans (max_le ?_ ?_)
+    · exact (Eq.le (natDegree_C _)).trans (Nat.zero_le 1)
+    · exact (natDegree_C_mul_le _ _).trans (Eq.le natDegree_X)
+  have hX : natDegree (X ^ 2 : ℝ[X]) = 2 := natDegree_X_pow 2
+  have hlt : (C b - C a * X).natDegree < natDegree (X ^ 2 : ℝ[X]) := by
+    rw [hX]
+    exact Nat.lt_succ_of_le hle
+  rw [hform, natDegree_add_eq_left_of_natDegree_lt hlt, hX]
+
+/-- Quotient by a monic divisor. -/
+theorem mul_divByMonic_of_dvd {p m : ℝ[X]} (hm : m.Monic) (hdvd : m ∣ p) :
+    m * (p /ₘ m) = p := by
+  have hmod : p %ₘ m = 0 := (modByMonic_eq_zero_iff_dvd hm).2 hdvd
+  have h := modByMonic_add_div p m
+  rwa [hmod, zero_add] at h
+
+/-- Degree of the quotient by a positive-degree monic divisor. -/
+theorem natDegree_divByMonic_lt {q m : ℝ[X]} (hm : m.Monic) (hdvd : m ∣ q) (hq : q ≠ 0)
+    (hmpos : 0 < m.natDegree) : (q /ₘ m).natDegree < q.natDegree := by
+  have hmul := mul_divByMonic_of_dvd hm hdvd
+  have hdiv : q /ₘ m ≠ 0 := by
+    intro h
+    apply hq
+    rw [← hmul, h, mul_zero]
+  have hprod : (m * (q /ₘ m)).natDegree = m.natDegree + (q /ₘ m).natDegree := by
+    refine natDegree_mul' ?_
+    rw [Monic.leadingCoeff hm, one_mul]
+    exact mt (leadingCoeff_eq_zero).mp hdiv
+  rw [hmul] at hprod
+  omega
+
+/-- Roots of a monic quotient are roots of the original polynomial. -/
+theorem re_aeval_divByMonic_le {q m : ℝ[X]} (hm : m.Monic) (hdvd : m ∣ q)
+    (hroot : ∀ z : ℂ, aeval z q = 0 → z.re ≤ 0) {w : ℂ}
+    (hw : aeval w (q /ₘ m) = 0) : w.re ≤ 0 := by
+  apply hroot
+  rw [← mul_divByMonic_of_dvd hm hdvd, map_mul (aeval w), hw, mul_zero]
+
+/-- Splitting off one complex root preserves the Dahlquist sign pattern. -/
+theorem leadingCoeff_coeff_nonneg_of_root {q : ℝ[X]} (hq : q ≠ 0)
+    (hroot : ∀ z : ℂ, aeval z q = 0 → z.re ≤ 0) {z : ℂ} (hz : aeval z q = 0)
+    (hsign : ∀ r : ℝ[X], r.natDegree < q.natDegree → (∀ w : ℂ, aeval w r = 0 → w.re ≤ 0) →
+      ∀ n, 0 ≤ r.leadingCoeff * r.coeff n) (n : ℕ) :
+    0 ≤ q.leadingCoeff * q.coeff n := by
+  by_cases him : z.im = 0
+  · have hzre : z = (z.re : ℂ) := by
+      refine Complex.ext ?_ ?_
+      · rw [Complex.ofReal_re]
+      · rw [him, Complex.ofReal_im]
+    have heval : q.eval z.re = 0 := by
+      have hreal := aeval_ofReal (K := ℂ) q z.re
+      have hcast : (RCLike.ofReal z.re : ℂ) = z := hzre.symm
+      rw [hcast] at hreal
+      exact Complex.ofReal_eq_zero.mp (hreal.symm.trans hz)
+    let m : ℝ[X] := X - C z.re
+    have hm : m.Monic := monic_X_sub_C z.re
+    have hdvd : m ∣ q := (dvd_iff_isRoot).2 (IsRoot.def.mpr heval)
+    have hlt := natDegree_divByMonic_lt hm hdvd hq (by rw [natDegree_X_sub_C]; omega)
+    have hdiv := hsign (q /ₘ m) hlt fun w hw => re_aeval_divByMonic_le hm hdvd hroot hw
+    rw [← mul_divByMonic_of_dvd hm hdvd]
+    exact mul_leadingCoeff_coeff_nonneg
+      (leadingCoeff_coeff_nonneg_X_sub_C z.re (hroot z hz)) hdiv n
+  · let m : ℝ[X] := X ^ 2 - C (2 * z.re) * X + C (‖z‖ ^ 2)
+    have hm : m.Monic := monic_quadratic_re _ _
+    have hdvd : m ∣ q := quadratic_dvd_of_aeval_eq_zero_im_ne_zero q hz him
+    have hlt := natDegree_divByMonic_lt hm hdvd hq (by rw [natDegree_quadratic_re]; omega)
+    have hdiv := hsign (q /ₘ m) hlt fun w hw => re_aeval_divByMonic_le hm hdvd hroot hw
+    have hmsign : ∀ i, 0 ≤ m.leadingCoeff * m.coeff i := by
+      intro i
+      rw [Monic.leadingCoeff hm, one_mul]
+      refine coeff_nonneg_quadratic_re _ _ ?_ ?_ i
+      · exact neg_nonneg.mpr (mul_nonpos_of_nonneg_of_nonpos zero_le_two (hroot z hz))
+      · exact pow_nonneg (norm_nonneg z) 2
+    rw [← mul_divByMonic_of_dvd hm hdvd]
+    exact mul_leadingCoeff_coeff_nonneg hmsign hdiv n
+
+/-- Polynomials whose complex roots have nonpositive real part have coefficients of one sign. -/
+theorem leadingCoeff_coeff_nonneg_of_aeval_re_le_zero (p : ℝ[X])
+    (hroot : ∀ z : ℂ, aeval z p = 0 → z.re ≤ 0) (n : ℕ) :
+    0 ≤ p.leadingCoeff * p.coeff n := by
+  suffices ∀ d, ∀ q : ℝ[X], q.natDegree = d → (∀ z : ℂ, aeval z q = 0 → z.re ≤ 0) →
+      ∀ n, 0 ≤ q.leadingCoeff * q.coeff n from this p.natDegree p rfl hroot n
+  intro d
+  induction d using Nat.strong_induction_on with
+  | ind d ih =>
+    intro q hd hroot n
+    by_cases hq : q = 0
+    · simp [hq]
+    · cases d with
+      | zero =>
+        rw [eq_C_of_natDegree_eq_zero hd, leadingCoeff_C, coeff_C]
+        rcases n with _ | n
+        · exact mul_self_nonneg _
+        · simp
+      | succ d =>
+        have hdeg : q.degree ≠ 0 := by
+          rw [degree_eq_natDegree hq, hd]
+          exact_mod_cast Nat.succ_ne_zero d
+        obtain ⟨z, hz⟩ := IsAlgClosed.exists_aeval_eq_zero ℂ q hdeg
+        exact leadingCoeff_coeff_nonneg_of_root hq hroot hz
+          (fun r hr hrootr => ih r.natDegree (hd ▸ hr) r rfl hrootr) n
+
+/-- Parameter `(exp h - 1) / (exp h + 1)` along the Cayley contour. -/
+def multistepCayleyArg (h : ℝ) : ℝ :=
+  (Real.exp h - 1) / (Real.exp h + 1)
+
+theorem exp_add_one_ne_zero (h : ℝ) : Real.exp h + 1 ≠ 0 := by
+  linarith [Real.exp_pos h]
+
+theorem abs_multistepCayleyArg_lt_one (h : ℝ) : |multistepCayleyArg h| < 1 := by
+  have hden : 0 < Real.exp h + 1 := by linarith [Real.exp_pos h]
+  rw [multistepCayleyArg, abs_div, abs_of_pos hden, div_lt_one hden, ← abs_of_pos hden,
+    ← sq_lt_sq]
+  nlinarith [Real.exp_pos h]
+
+theorem one_sub_multistepCayleyArg (h : ℝ) :
+    1 - multistepCayleyArg h = 2 / (Real.exp h + 1) := by
+  unfold multistepCayleyArg
+  field_simp [exp_add_one_ne_zero h]
+  ring
+
+theorem one_add_multistepCayleyArg (h : ℝ) :
+    1 + multistepCayleyArg h = 2 * Real.exp h / (Real.exp h + 1) := by
+  unfold multistepCayleyArg
+  field_simp [exp_add_one_ne_zero h]
+  ring
+
+theorem div_cayleyArg (h : ℝ) :
+    (1 + multistepCayleyArg h) / (1 - multistepCayleyArg h) = Real.exp h := by
+  rw [one_add_multistepCayleyArg, one_sub_multistepCayleyArg]
+  field_simp [exp_add_one_ne_zero h]
+
+/-- Odd part of the logarithm, extended by zero outside the unit interval. -/
+def multistepLogRatio (x : ℝ) : ℝ :=
+  if |x| < 1 then Real.log (1 + x) - Real.log (1 - x) else 0
+
+theorem multistepLogRatio_eq_of_abs_lt_one {x : ℝ} (hx : |x| < 1) :
+    multistepLogRatio x = Real.log (1 + x) - Real.log (1 - x) := by
+  simp [multistepLogRatio, hx]
+
+theorem multistepLogRatio_zero : multistepLogRatio 0 = 0 := by
+  simp [multistepLogRatio, abs_zero, Real.log_one]
+
+theorem hasDerivAt_multistepLogRatio_zero : HasDerivAt multistepLogRatio 2 0 := by
+  have h1 : HasDerivAt (fun x : ℝ => 1 + x) 1 0 :=
+    (hasDerivAt_id' (0 : ℝ)).const_add 1
+  have h2 : HasDerivAt (fun x : ℝ => 1 - x) (-1) 0 :=
+    (hasDerivAt_id' (0 : ℝ)).const_sub 1
+  have hL1 := h1.log (by norm_num : (1 : ℝ) + 0 ≠ 0)
+  have hL2 := h2.log (by norm_num : (1 : ℝ) - 0 ≠ 0)
+  have hlog : HasDerivAt (fun x => Real.log (1 + x) - Real.log (1 - x)) 2 0 :=
+    (hL1.sub hL2).congr_deriv (by norm_num)
+  refine hlog.congr_of_eventuallyEq ?_
+  filter_upwards [Metric.ball_mem_nhds (0 : ℝ) (by norm_num : (0 : ℝ) < 1)] with x hx
+  exact multistepLogRatio_eq_of_abs_lt_one (by simpa [Real.dist_eq, sub_zero] using hx)
+
+theorem multistepLogRatio_cayleyArg (h : ℝ) :
+    multistepLogRatio (multistepCayleyArg h) = h := by
+  have habs := abs_multistepCayleyArg_lt_one h
+  rw [multistepLogRatio_eq_of_abs_lt_one habs]
+  have hpos1 : 0 < 1 + multistepCayleyArg h := by
+    rw [one_add_multistepCayleyArg]
+    positivity
+  have hpos2 : 0 < 1 - multistepCayleyArg h := by
+    rw [one_sub_multistepCayleyArg]
+    positivity
+  rw [← Real.log_div hpos1.ne' hpos2.ne', div_cayleyArg, Real.log_exp]
+
+theorem multistepCayleyArg_logRatio {x : ℝ} (hx : |x| < 1) :
+    multistepCayleyArg (multistepLogRatio x) = x := by
+  have h1 : 0 < 1 + x := by linarith [abs_lt.mp hx]
+  have h2 : 0 < 1 - x := by linarith [abs_lt.mp hx]
+  rw [multistepLogRatio_eq_of_abs_lt_one hx, multistepCayleyArg]
+  have hexp : Real.exp (Real.log (1 + x) - Real.log (1 - x)) = (1 + x) / (1 - x) := by
+    rw [Real.exp_sub, Real.exp_log h1, Real.exp_log h2]
+  rw [hexp]
+  have hden : (1 + x) / (1 - x) + 1 ≠ 0 := by positivity
+  rw [div_eq_iff hden]
+  field_simp
+  ring
+
+theorem eval_multistepCayley_sum {k : ℕ} (c : Fin (k + 1) → ℝ) (z : ℝ) :
+    (multistepCayley c).eval z =
+      (2 : ℝ)⁻¹ ^ k * ∑ j, c j * (1 - z) ^ (k - j.val) * (1 + z) ^ j.val := by
+  rw [multistepCayley, eval_mul, eval_C, eval_sum_fin]
+  refine congrArg (fun t => (2 : ℝ)⁻¹ ^ k * t) (Finset.sum_congr rfl fun j _ => ?_)
+  simp [eval_mul, eval_C, eval_pow, eval_sub, eval_add, eval_one, eval_X]
+
+theorem eval_multistepCayley_arg {k : ℕ} (c : Fin (k + 1) → ℝ) (h : ℝ) :
+    (multistepCayley c).eval (multistepCayleyArg h) =
+      (∑ j, c j * Real.exp (j.val * h)) / (Real.exp h + 1) ^ k := by
+  rw [eval_multistepCayley_sum]
+  let z : ℝ := multistepCayleyArg h
+  have hone := one_sub_multistepCayleyArg h
+  have hdiv := div_cayleyArg h
+  have hz : 1 - z ≠ 0 := by
+    rw [hone]
+    positivity
+  have hterm (j : Fin (k + 1)) : (1 - z) ^ (k - j.val) * (1 + z) ^ j.val =
+      (1 - z) ^ k * Real.exp (j.val * h) := by
+    have hj : j.val ≤ k := Nat.lt_succ_iff.mp j.isLt
+    have hpow : (1 - z) ^ j.val ≠ 0 := pow_ne_zero _ hz
+    have hstep : (1 + z) ^ j.val =
+        (1 - z) ^ j.val * ((1 + z) / (1 - z)) ^ j.val := by
+      rw [div_pow, ← mul_div_assoc]
+      exact (mul_div_cancel_left₀ _ hpow).symm
+    calc
+      (1 - z) ^ (k - j.val) * (1 + z) ^ j.val =
+          (1 - z) ^ (k - j.val) *
+            ((1 - z) ^ j.val * ((1 + z) / (1 - z)) ^ j.val) := by rw [hstep]
+      _ = (1 - z) ^ k * ((1 + z) / (1 - z)) ^ j.val := by
+        rw [← mul_assoc, ← pow_add, Nat.sub_add_cancel hj]
+      _ = (1 - z) ^ k * Real.exp (j.val * h) := by rw [hdiv, ← Real.exp_nat_mul]
+  have hscale : (2 : ℝ)⁻¹ ^ k * (1 - z) ^ k = 1 / (Real.exp h + 1) ^ k := by
+    rw [hone, div_pow, ← mul_div_assoc, ← mul_pow, inv_mul_cancel₀ two_ne_zero, one_pow]
+  rw [Finset.mul_sum, div_eq_mul_inv, Finset.sum_mul]
+  refine Finset.sum_congr rfl fun j _ => ?_
+  rw [← div_eq_mul_inv]
+  calc
+    (2 : ℝ)⁻¹ ^ k * (c j * (1 - z) ^ (k - j.val) * (1 + z) ^ j.val) =
+        (2 : ℝ)⁻¹ ^ k * (c j * ((1 - z) ^ (k - j.val) * (1 + z) ^ j.val)) := by
+      rw [mul_assoc]
+    _ = (2 : ℝ)⁻¹ ^ k * (c j * ((1 - z) ^ k * Real.exp (j.val * h))) := by
+      rw [hterm]
+    _ = c j * ((2 : ℝ)⁻¹ ^ k * ((1 - z) ^ k * Real.exp (j.val * h))) := by
+      rw [mul_left_comm]
+    _ = c j * (((2 : ℝ)⁻¹ ^ k * (1 - z) ^ k) * Real.exp (j.val * h)) := by
+      rw [mul_assoc]
+    _ = c j * ((1 / (Real.exp h + 1) ^ k) * Real.exp (j.val * h)) := by
+      rw [hscale]
+    _ = c j * Real.exp (j.val * h) / (Real.exp h + 1) ^ k := by
+      rw [div_mul_eq_mul_div, one_mul, mul_div_assoc]
+
+/-- Value of the Cayley image along the exponential contour. -/
+theorem multistepCayley_sub_isBigO {k p : ℕ} {a b : Fin (k + 1) → ℝ}
+    (hp : MultistepHasOrder a b p) :
+    (fun h => (multistepCayley a).eval (multistepCayleyArg h) -
+        h * (multistepCayley b).eval (multistepCayleyArg h)) =O[𝓝 0]
+      (fun h => h ^ (p + 1)) := by
+  have hD := (multistepHasOrder_iff_defect_isBigO a b p).1 hp Real.exp Real.contDiff_exp
+  have hD' : (fun h => ∑ j, (a j * Real.exp (j.val * h) -
+      h * b j * Real.exp (j.val * h))) =O[𝓝 0] (fun h => h ^ (p + 1)) := by
+    refine hD.congr_left fun h => ?_
+    simp only [Real.deriv_exp]
+  have hrepr (h : ℝ) : (multistepCayley a).eval (multistepCayleyArg h) -
+      h * (multistepCayley b).eval (multistepCayleyArg h) =
+      (∑ j, (a j * Real.exp (j.val * h) - h * b j * Real.exp (j.val * h))) /
+        (Real.exp h + 1) ^ k := by
+    rw [eval_multistepCayley_arg, eval_multistepCayley_arg]
+    have hmul : h * ((∑ j, b j * Real.exp (j.val * h)) / (Real.exp h + 1) ^ k) =
+        (h * ∑ j, b j * Real.exp (j.val * h)) / (Real.exp h + 1) ^ k :=
+      (mul_div_assoc _ _ _).symm
+    rw [hmul, ← sub_div, Finset.mul_sum, ← Finset.sum_sub_distrib]
+    refine congrArg (fun t => t / (Real.exp h + 1) ^ k) ?_
+    refine Finset.sum_congr rfl fun j _ => ?_
+    rw [mul_assoc]
+  have hinv : (fun h : ℝ => 1 / (Real.exp h + 1) ^ k) =O[𝓝 0] (fun _ => (1 : ℝ)) := by
+    refine IsBigO.of_bound 1 (Filter.Eventually.of_forall fun h => ?_)
+    have hpos : (0 : ℝ) < Real.exp h + 1 := by linarith [Real.exp_pos h]
+    have hone : (1 : ℝ) ≤ Real.exp h + 1 := by linarith [Real.exp_pos h]
+    have hpow : 1 ≤ (Real.exp h + 1) ^ k := one_le_pow₀ hone
+    rw [Real.norm_eq_abs, Real.norm_eq_abs, abs_one, mul_one, abs_div, abs_one,
+      abs_of_pos (pow_pos hpos k)]
+    exact (div_le_one (pow_pos hpos k)).2 hpow
+  refine ((hD'.mul hinv).congr_left fun h =>
+    (div_eq_mul_one_div _ _).symm.trans (hrepr h).symm).congr_right fun _ => mul_one _
+
+/-- Defect of the two Cayley images against the logarithmic slope. -/
+def multistepCayleyDefect {k : ℕ} (a b : Fin (k + 1) → ℝ) (x : ℝ) : ℝ :=
+  (multistepCayley a).eval x - multistepLogRatio x * (multistepCayley b).eval x
+
+theorem multistepCayleyDefect_isBigO {k p : ℕ} {a b : Fin (k + 1) → ℝ}
+    (hp : MultistepHasOrder a b p) :
+    multistepCayleyDefect a b =O[𝓝 0] (fun x => x ^ (p + 1)) := by
+  have hsub := multistepCayley_sub_isBigO hp
+  have htend := hasDerivAt_multistepLogRatio_zero.continuousAt.tendsto
+  rw [multistepLogRatio_zero] at htend
+  have hcomp := hsub.comp_tendsto htend
+  have hlog : multistepLogRatio =O[𝓝 0] fun x => x := by
+    have hsub' := hasDerivAt_multistepLogRatio_zero.isBigO_sub
+    refine (hsub'.congr_left fun x => ?_).congr_right fun x => ?_
+    · rw [multistepLogRatio_zero, sub_zero]
+    · rw [sub_zero]
+  have hpow := hlog.pow (p + 1)
+  have htrans := hcomp.trans hpow
+  refine htrans.congr' ?_ ?_
+  · filter_upwards [Metric.ball_mem_nhds (0 : ℝ) (by norm_num : (0 : ℝ) < 1)] with x hx
+    have habs : |x| < 1 := by simpa [Real.dist_eq, sub_zero] using hx
+    rw [Function.comp_apply, multistepCayleyArg_logRatio habs, multistepCayleyDefect]
+  · filter_upwards with x
+    rfl
+
+/-- Quotient `log((1+x)/(1-x)) / (2x)`, with value `1` at the origin. -/
+def multistepPsi (x : ℝ) : ℝ :=
+  if x = 0 then 1 else multistepLogRatio x / (2 * x)
+
+theorem multistepPsi_zero : multistepPsi 0 = 1 := by
+  simp [multistepPsi]
+
+theorem multistepLogRatio_eq_mul_psi (x : ℝ) : multistepLogRatio x = 2 * x * multistepPsi x := by
+  by_cases hx : x = 0
+  · simp [hx, multistepPsi_zero, multistepLogRatio_zero]
+  · rw [multistepPsi, ite_eq_right hx, ← mul_div_assoc]
+    exact (mul_div_cancel_left₀ _ (mul_ne_zero two_ne_zero hx)).symm
+
+theorem eval_multistepCayley_eq_mul_order {k : ℕ} {a : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) (x : ℝ) :
+    (multistepCayley a).eval x = x * (multistepOrderQuotient a).eval x := by
+  rw [← X_mul_multistepOrderQuotient hsum, eval_mul, eval_X]
+
+/-- Difference between the order quotient and the logarithmic multiple of `σ`. -/
+def multistepOrderGap {k : ℕ} (a b : Fin (k + 1) → ℝ) (x : ℝ) : ℝ :=
+  (multistepOrderQuotient a).eval x -
+    2 * multistepPsi x * (multistepCayley b).eval x
+
+theorem multistepCayleyDefect_eq_mul_gap {k : ℕ} {a b : Fin (k + 1) → ℝ}
+    (hsum : ∑ j, a j = 0) (x : ℝ) :
+    multistepCayleyDefect a b x = x * multistepOrderGap a b x := by
+  rw [multistepCayleyDefect, multistepOrderGap, eval_multistepCayley_eq_mul_order hsum,
+    multistepLogRatio_eq_mul_psi]
+  ring
+
+theorem multistepOrderGap_zero {k p : ℕ} {a b : Fin (k + 1) → ℝ}
+    (hp : MultistepHasOrder a b p) (hp0 : 0 < p) : multistepOrderGap a b 0 = 0 := by
+  rw [multistepOrderGap, multistepPsi_zero, eval_multistepOrderQuotient_zero hp.1,
+    eval_derivative_multistepCayley_zero, eval_multistepCayley_zero]
+  have hq := hp.2 0 hp0
+  have hlin : ∑ j, a j * (2 * (j.val : ℝ) - k) = 2 * ∑ j, a j * (j.val : ℝ) := by
+    have hterm (j : Fin (k + 1)) :
+        a j * (2 * (j.val : ℝ) - k) = 2 * (a j * (j.val : ℝ)) - (k : ℝ) * a j := by
+      ring
+    simp_rw [hterm, Finset.sum_sub_distrib, ← Finset.mul_sum]
+    rw [hp.1, mul_zero, sub_zero]
+  rw [hlin]
+  have hmom : ∑ j, a j * (j.val : ℝ) = ∑ j, b j := by
+    simpa [pow_one, pow_zero, mul_one] using hq
+  rw [hmom]
+  ring
+
+theorem isBigO_mul_id_left {G : ℝ → ℝ} {p : ℕ} (hG : G 0 = 0)
+    (h : (fun x => x * G x) =O[𝓝 0] (fun x => x ^ (p + 1))) :
+    G =O[𝓝 0] (fun x => x ^ p) := by
+  obtain ⟨c, hc0, hb⟩ := h.exists_pos
+  rw [isBigOWith_iff] at hb
+  refine IsBigO.of_bound c (hb.mono fun x hx => ?_)
+  rw [norm_pow, Real.norm_eq_abs, abs_mul, Real.norm_eq_abs] at hx
+  by_cases hx0 : x = 0
+  · rw [hx0, hG, norm_zero]
+    exact mul_nonneg hc0.le (norm_nonneg _)
+  · rw [pow_succ, mul_comm (|x| ^ p), mul_left_comm] at hx
+    rw [norm_pow, Real.norm_eq_abs, Real.norm_eq_abs]
+    exact le_of_mul_le_mul_left hx (abs_pos.mpr hx0)
+
+theorem multistepOrderGap_isBigO {k p : ℕ} {a b : Fin (k + 1) → ℝ}
+    (hp : MultistepHasOrder a b p) (hp0 : 0 < p) :
+    multistepOrderGap a b =O[𝓝 0] (fun x => x ^ p) := by
+  have hdef := (multistepCayleyDefect_isBigO hp).congr_left
+    (multistepCayleyDefect_eq_mul_gap hp.1)
+  exact isBigO_mul_id_left (multistepOrderGap_zero hp hp0) hdef
+
+/-- A continuous factor of a higher-order monomial vanishes at the origin. -/
+theorem continuous_zero_of_mul_pow_isBigO {G : ℝ → ℝ} {m n : ℕ} (hmn : m < n)
+    (hG : ContinuousAt G 0)
+    (h : (fun x => x ^ m * G x) =O[𝓝 0] (fun x => x ^ n)) : G 0 = 0 := by
+  obtain ⟨c, hc0, hb⟩ := h.exists_pos
+  rw [isBigOWith_iff] at hb
+  have hO : G =O[𝓝[≠] 0] fun x => x ^ (n - m) := by
+    refine IsBigO.of_bound c ?_
+    rw [eventually_nhdsWithin_iff]
+    refine hb.mono fun x hx hx0 => ?_
+    rw [norm_pow, Real.norm_eq_abs, abs_mul, abs_pow, Real.norm_eq_abs] at hx
+    have hpow : |x| ^ n = |x| ^ m * |x| ^ (n - m) := by
+      rw [← pow_add, Nat.add_sub_cancel' hmn.le]
+    rw [hpow, mul_left_comm] at hx
+    rw [norm_pow, Real.norm_eq_abs, Real.norm_eq_abs]
+    exact le_of_mul_le_mul_left hx (pow_pos (abs_pos.mpr hx0) m)
+  have hpow0 : Tendsto (fun x : ℝ => x ^ (n - m)) (𝓝 0) (𝓝 0) := by
+    have hne : n - m ≠ 0 := Nat.ne_of_gt (Nat.sub_pos_of_lt hmn)
+    simpa [zero_pow hne] using ((continuous_pow (n - m)).tendsto (0 : ℝ))
+  exact tendsto_nhds_unique (hG.tendsto.mono_left nhdsWithin_le_nhds)
+    (hO.trans_tendsto (hpow0.mono_left nhdsWithin_le_nhds))
+
+theorem coeff_eq_zero_of_eval_isBigO (q : ℝ[X]) {n : ℕ}
+    (h : (fun x => q.eval x) =O[𝓝 0] (fun x => x ^ n)) {m : ℕ} (hm : m < n) :
+    q.coeff m = 0 := by
+  revert hm
+  induction m using Nat.strong_induction_on with
+  | ind m ih =>
+    intro hm
+    obtain ⟨g, hg⟩ := (X_pow_dvd_iff (n := m)).2 fun d hd => ih d hd (hd.trans hm)
+    have hcoeff : q.coeff m = g.eval 0 := by
+      rw [hg, coeff_X_pow_mul', ite_eq_left le_rfl, Nat.sub_self, coeff_zero_eq_eval_zero]
+    rw [hcoeff]
+    have heval : (fun x => x ^ m * g.eval x) =O[𝓝 0] (fun x => x ^ n) := by
+      refine h.congr_left fun x => ?_
+      rw [hg, eval_mul, eval_pow, eval_X]
+    exact continuous_zero_of_mul_pow_isBigO hm g.continuousAt heval
 
 /-- **Gap 14.12.** The first Dahlquist barrier, including the stronger bound
 for explicit multistep methods. -/

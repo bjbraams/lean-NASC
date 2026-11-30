@@ -6,6 +6,7 @@ public import Mathlib.Analysis.InnerProductSpace.Projection.Basic
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 
 import Mathlib.Algebra.Polynomial.AlgebraMap
+import Mathlib.Analysis.InnerProductSpace.Rayleigh
 import NASC.Support.LinearAlgebra
 
 /-!
@@ -214,6 +215,772 @@ theorem projectionSweep_def {n : ℕ} (P : Fin n → H →L[ℝ] H) :
     projectionSweep P = (List.finRange n).foldl (fun E i ↦ (1 - P i) * E) 1 :=
   (rfl)
 
+/-- The partial product `(1 - P_{k - 1}) ⋯ (1 - P_0)`, with value `1` at `k = 0`. -/
+@[expose]
+def projectionSweepPrefix {n : ℕ} (P : Fin n → H →L[ℝ] H) (k : Fin (n + 1)) :
+    H →L[ℝ] H :=
+  Fin.foldl k.val (fun E i ↦ (1 - P ⟨i.val, Nat.lt_of_lt_of_le i.isLt
+    (Nat.le_of_lt_succ k.isLt)⟩) * E) 1
+
+/-- The defining formula of `NASC.projectionSweepPrefix`. -/
+theorem projectionSweepPrefix_def {n : ℕ} (P : Fin n → H →L[ℝ] H) (k : Fin (n + 1)) :
+    projectionSweepPrefix P k =
+      Fin.foldl k.val (fun E i ↦ (1 - P ⟨i.val, Nat.lt_of_lt_of_le i.isLt
+        (Nat.le_of_lt_succ k.isLt)⟩) * E) 1 :=
+  rfl
+
+@[simp]
+theorem projectionSweepPrefix_zero {n : ℕ} (P : Fin n → H →L[ℝ] H) :
+    projectionSweepPrefix P 0 = 1 := by
+  simp [projectionSweepPrefix, Fin.foldl_zero]
+
+/-- Each new correction is appended on the left of the partial product. -/
+theorem projectionSweepPrefix_succ {n : ℕ} (P : Fin n → H →L[ℝ] H) (i : Fin n) :
+    projectionSweepPrefix P i.succ =
+      (1 - P i) * projectionSweepPrefix P i.castSucc := by
+  rw [projectionSweepPrefix_def, projectionSweepPrefix_def]
+  simp only [Fin.val_succ, Fin.val_castSucc]
+  rw [Fin.foldl_succ_last]
+  refine congrArg₂ HMul.hMul ?_ rfl
+  refine congrArg (fun Q : H →L[ℝ] H ↦ 1 - Q) (congrArg P ?_)
+  exact Fin.ext (Fin.val_last i.val)
+
+/-- The full sweep is the partial product through every subspace. -/
+theorem projectionSweep_eq_projectionSweepPrefix {n : ℕ} (P : Fin n → H →L[ℝ] H) :
+    projectionSweep P = projectionSweepPrefix P (Fin.last n) := by
+  rw [projectionSweep_def, projectionSweepPrefix_def, ← Fin.foldl_eq_finRange_foldl]
+  simp only [Fin.val_last]
+
+/-- Subspace index of a summand in a partial sweep of length `k`. -/
+def sweepSpace {n : ℕ} (k : Fin (n + 1)) (j : Fin k.val) : Fin n :=
+  ⟨j.val, Nat.lt_of_lt_of_le j.isLt (Nat.le_of_lt_succ k.isLt)⟩
+
+/-- Partial-product index of a summand in a partial sweep of length `k`. -/
+def sweepCut {n : ℕ} (k : Fin (n + 1)) (j : Fin k.val) : Fin (n + 1) :=
+  ⟨j.val, Nat.lt_trans j.isLt k.isLt⟩
+
+@[simp]
+theorem sweepSpace_castSucc {n : ℕ} (i : Fin n) (j : Fin i.val) :
+    sweepSpace i.succ j.castSucc = sweepSpace i.castSucc j :=
+  Fin.ext rfl
+
+@[simp]
+theorem sweepCut_castSucc {n : ℕ} (i : Fin n) (j : Fin i.val) :
+    sweepCut i.succ j.castSucc = sweepCut i.castSucc j :=
+  Fin.ext rfl
+
+@[simp]
+theorem sweepSpace_succ_last {n : ℕ} (i : Fin n) :
+    sweepSpace i.succ (Fin.last i.val) = i :=
+  Fin.ext rfl
+
+@[simp]
+theorem sweepCut_succ_last {n : ℕ} (i : Fin n) :
+    sweepCut i.succ (Fin.last i.val) = i.castSucc :=
+  Fin.ext rfl
+
+@[simp]
+theorem sweepSpace_last {n : ℕ} (j : Fin n) : sweepSpace (Fin.last n) j = j :=
+  Fin.ext rfl
+
+@[simp]
+theorem sweepCut_last {n : ℕ} (j : Fin n) : sweepCut (Fin.last n) j = j.castSucc :=
+  Fin.ext rfl
+
+/-- Pythagoras at each correction: the partial sweep and the projections along the way
+rebuild the squared norm. -/
+theorem norm_sq_add_sum_projectionSweepPrefix {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (k : Fin (n + 1)) (v : H) :
+    ‖projectionSweepPrefix (fun i ↦ (V i).starProjection) k v‖ ^ 2 +
+      ∑ j : Fin k.val, ‖(V (sweepSpace k j)).starProjection
+        (projectionSweepPrefix (fun i ↦ (V i).starProjection) (sweepCut k j) v)‖ ^ 2 =
+      ‖v‖ ^ 2 := by
+  rcases k with ⟨m, hm⟩
+  induction m with
+  | zero =>
+    simp [projectionSweepPrefix_zero, one_apply_eq_self]
+  | succ m ih =>
+    have hm' : m < n + 1 := Nat.lt_of_succ_lt hm
+    have hm0 : m < n := Nat.lt_of_succ_lt_succ hm
+    have ih := ih hm'
+    let Q := fun t ↦ (V t).starProjection
+    let i : Fin n := ⟨m, hm0⟩
+    have hspace (j : Fin m) :
+        sweepSpace ⟨m + 1, hm⟩ j.castSucc = sweepSpace ⟨m, hm'⟩ j :=
+      Fin.ext rfl
+    have hcut (j : Fin m) : sweepCut ⟨m + 1, hm⟩ j.castSucc = sweepCut ⟨m, hm'⟩ j :=
+      Fin.ext rfl
+    have hlastS : sweepSpace ⟨m + 1, hm⟩ (Fin.last m) = i := Fin.ext rfl
+    have hlastC : sweepCut ⟨m + 1, hm⟩ (Fin.last m) = i.castSucc := Fin.ext rfl
+    have hlen : projectionSweepPrefix Q ⟨m + 1, hm⟩ = projectionSweepPrefix Q i.succ :=
+      congrArg _ (Fin.ext rfl)
+    have hprev : projectionSweepPrefix Q ⟨m, hm'⟩ = projectionSweepPrefix Q i.castSucc :=
+      congrArg _ (Fin.ext rfl)
+    rw [hprev] at ih
+    rw [Fin.sum_univ_castSucc, hlen, projectionSweepPrefix_succ]
+    simp only [hspace, hcut, hlastS, hlastC, mul_apply_eq_comp]
+    have hpy : ‖projectionSweepPrefix Q i.castSucc v‖ ^ 2 =
+        ‖Q i (projectionSweepPrefix Q i.castSucc v)‖ ^ 2 +
+          ‖(1 - Q i) (projectionSweepPrefix Q i.castSucc v)‖ ^ 2 := by
+      simpa [Q, Submodule.starProjection_orthogonal'] using
+        Submodule.norm_sq_eq_add_norm_sq_starProjection
+          (projectionSweepPrefix Q i.castSucc v) (V i)
+    linarith
+
+/-- The squared norm lost by the full sweep is the sum of the successive projection energies. -/
+theorem norm_sq_sub_projectionSweep_eq_sum_prefix {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection] (v : H) :
+    let P := fun i ↦ (V i).starProjection
+    ‖v‖ ^ 2 - ‖projectionSweep P v‖ ^ 2 =
+      ∑ i, ‖P i (projectionSweepPrefix P i.castSucc v)‖ ^ 2 := by
+  dsimp only
+  have h := norm_sq_add_sum_projectionSweepPrefix V (Fin.last n) v
+  rw [← projectionSweep_eq_projectionSweepPrefix] at h
+  simp only [Fin.val_last, sweepSpace_last, sweepCut_last] at h
+  linarith
+
+/-- Sum of the components whose indices are at least `k`. -/
+@[expose]
+def decompositionTail {n : ℕ} (w : Fin n → H) (k : ℕ) : H :=
+  ∑ j ∈ Finset.univ.filter (fun j : Fin n ↦ k ≤ j.val), w j
+
+omit [InnerProductSpace ℝ H] in
+theorem decompositionTail_def {n : ℕ} (w : Fin n → H) (k : ℕ) :
+    decompositionTail w k =
+      ∑ j ∈ Finset.univ.filter (fun j : Fin n ↦ k ≤ j.val), w j :=
+  rfl
+
+omit [InnerProductSpace ℝ H] in
+theorem decompositionTail_zero {n : ℕ} (w : Fin n → H) :
+    decompositionTail w 0 = ∑ i, w i := by
+  simp [decompositionTail, Finset.filter_true_of_mem]
+
+omit [InnerProductSpace ℝ H] in
+theorem decompositionTail_of_ge {n : ℕ} (w : Fin n → H) {k : ℕ} (hk : n ≤ k) :
+    decompositionTail w k = 0 := by
+  rw [decompositionTail, Finset.sum_filter]
+  refine Finset.sum_eq_zero fun j _ ↦ ?_
+  have hj : ¬ k ≤ j.val := Nat.not_le.mpr (lt_of_lt_of_le j.isLt hk)
+  simp [hj]
+
+omit [InnerProductSpace ℝ H] in
+/-- A tail splits off its first component. -/
+theorem decompositionTail_add {n : ℕ} (w : Fin n → H) (i : Fin n) :
+    decompositionTail w i.val = w i + decompositionTail w (i.val + 1) := by
+  rw [decompositionTail, decompositionTail]
+  have hnot : i ∉ Finset.univ.filter (fun j : Fin n ↦ i.val + 1 ≤ j.val) := by
+    intro hi
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hi
+    exact Nat.not_succ_le_self i.val hi
+  have hsplit : Finset.univ.filter (fun j : Fin n ↦ i.val ≤ j.val) =
+      insert i (Finset.univ.filter (fun j : Fin n ↦ i.val + 1 ≤ j.val)) := by
+    ext j
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and, Finset.mem_insert]
+    constructor
+    · intro hij
+      rcases Nat.eq_or_lt_of_le hij with h | h
+      · exact Or.inl (Fin.ext h.symm)
+      · exact Or.inr (Nat.succ_le_of_lt h)
+    · intro h
+      rcases h with h | h
+      · simp [h]
+      · exact Nat.le_trans (Nat.le_succ i.val) h
+  rw [hsplit, Finset.sum_insert hnot]
+
+omit [InnerProductSpace ℝ H] in
+/-- Shifting the tail index matches the tail of the shifted family. -/
+theorem decompositionTail_succ {n : ℕ} (w : Fin (n + 1) → H) (k : ℕ) :
+    decompositionTail w (k + 1) = decompositionTail (fun i : Fin n ↦ w i.succ) k := by
+  simp only [decompositionTail, Finset.sum_filter]
+  rw [Fin.sum_univ_succ]
+  simp only [Fin.val_zero, Fin.val_succ, Nat.succ_le_succ_iff]
+  have h0 : ¬ k + 1 ≤ 0 := Nat.not_succ_le_zero k
+  simp [h0]
+
+omit [InnerProductSpace ℝ H] in
+/-- The strict tail in the Xu--Zikatanov sum is the tail starting one index later. -/
+theorem decompositionTail_filter_lt {n : ℕ} (w : Fin n → H) (i : Fin n) :
+    decompositionTail w (i.val + 1) = ∑ j ∈ Finset.univ.filter (i < ·), w j := by
+  rw [decompositionTail]
+  congr 1
+
+/-- Orthogonal projection of a subspace vector plus a remainder drops the cross term. -/
+theorem norm_sq_starProjection_add_sub {V : Submodule ℝ H} [V.HasOrthogonalProjection]
+    (u s' : H) (hu : u ∈ V) :
+    ‖V.starProjection (u + s')‖ ^ 2 - ‖V.starProjection s'‖ ^ 2 =
+      ‖u + s'‖ ^ 2 - ‖s'‖ ^ 2 := by
+  have huP : V.starProjection u = u := (Submodule.starProjection_eq_self_iff).mpr hu
+  have hPs : V.starProjection (u + s') = u + V.starProjection s' := by
+    rw [map_add, huP]
+  have hinner : inner ℝ u s' = inner ℝ u (V.starProjection s') := by
+    have hzero := Submodule.starProjection_inner_eq_zero s' u hu
+    rw [inner_sub_left, sub_eq_zero] at hzero
+    rw [real_inner_comm s' u, real_inner_comm (V.starProjection s') u, hzero]
+  rw [hPs, norm_add_sq_real, norm_add_sq_real, hinner]
+  ring
+
+private theorem sum_fin_sub_telescope {n : ℕ} (a : ℕ → ℝ) :
+    ∑ i : Fin n, (a i.val - a (i.val + 1)) = a 0 - a n := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [Fin.sum_univ_castSucc]
+    simp only [Fin.val_castSucc, Fin.val_last, ih]
+    ring
+
+/-- For every decomposition, the strict tail energy and the squared norm add up to the
+cumulative projection energy. -/
+theorem sum_tail_norm_sq_eq_sub {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection] (w : ∀ i, V i) :
+    ∑ i, ‖(V i).starProjection
+        (decompositionTail (fun j ↦ (w j).val) (i.val + 1))‖ ^ 2 =
+      ∑ i, ‖(V i).starProjection
+          (decompositionTail (fun j ↦ (w j).val) i.val)‖ ^ 2 -
+        ‖∑ i, (w i).val‖ ^ 2 := by
+  let wv := fun j ↦ (w j).val
+  have hstep (i : Fin n) :
+      ‖(V i).starProjection (decompositionTail wv i.val)‖ ^ 2 -
+        ‖(V i).starProjection (decompositionTail wv (i.val + 1))‖ ^ 2 =
+        ‖decompositionTail wv i.val‖ ^ 2 -
+          ‖decompositionTail wv (i.val + 1)‖ ^ 2 := by
+    rw [decompositionTail_add wv i]
+    exact norm_sq_starProjection_add_sub (w i).val (decompositionTail wv (i.val + 1))
+      (w i).property
+  have htel : ∑ i : Fin n, (‖decompositionTail wv i.val‖ ^ 2 -
+      ‖decompositionTail wv (i.val + 1)‖ ^ 2) = ‖∑ i, (w i).val‖ ^ 2 := by
+    rw [sum_fin_sub_telescope (fun k ↦ ‖decompositionTail wv k‖ ^ 2),
+      decompositionTail_zero, decompositionTail_of_ge wv le_rfl]
+    simp [wv]
+  have hsum : ∑ i, (‖(V i).starProjection (decompositionTail wv i.val)‖ ^ 2 -
+      ‖(V i).starProjection (decompositionTail wv (i.val + 1))‖ ^ 2) =
+      ‖∑ i, (w i).val‖ ^ 2 := by
+    simp_rw [hstep, htel]
+  rw [Finset.sum_sub_distrib] at hsum
+  linarith
+
+/-- A longer partial product is the tail product applied after the first correction. -/
+theorem projectionSweepPrefix_succ_mul {n : ℕ} (P : Fin (n + 1) → H →L[ℝ] H)
+    (k : Fin (n + 1)) :
+    projectionSweepPrefix P k.succ =
+      projectionSweepPrefix (fun i : Fin n ↦ P i.succ) k * (1 - P 0) := by
+  induction k using Fin.induction with
+  | zero =>
+    rw [projectionSweepPrefix_succ P (0 : Fin (n + 1))]
+    rw [Fin.castSucc_zero, projectionSweepPrefix_zero, mul_one]
+    rw [projectionSweepPrefix_zero, one_mul]
+  | succ k ih =>
+    rw [projectionSweepPrefix_succ P k.succ, Fin.castSucc_succ k, ih]
+    rw [projectionSweepPrefix_succ (fun i : Fin n ↦ P i.succ) k]
+    exact (mul_assoc _ _ _).symm
+
+/-- Adjoint of a partial product past the first correction, for orthogonal projections. -/
+theorem star_projectionSweepPrefix_succ_mul [CompleteSpace H] {n : ℕ}
+    (V : Fin (n + 1) → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (k : Fin (n + 1)) :
+    star (projectionSweepPrefix (fun i ↦ (V i).starProjection) k.succ) =
+      (1 - (V 0).starProjection) * star (projectionSweepPrefix
+        (fun i : Fin n ↦ (V i.succ).starProjection) k) := by
+  rw [projectionSweepPrefix_succ_mul (fun i ↦ (V i).starProjection) k, star_mul]
+  have hself : IsSelfAdjoint (1 - (V 0).starProjection) :=
+    (IsSelfAdjoint.one _).sub (isSelfAdjoint_starProjection (V 0))
+  rw [hself.star_eq]
+
+/-- The adjoint partial-product sum splits off the first subspace. -/
+theorem sum_star_projectionSweepPrefix_succ [CompleteSpace H] {n : ℕ}
+    (V : Fin (n + 1) → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (f : Fin (n + 1) → H) :
+    ∑ i, (star (projectionSweepPrefix (fun j ↦ (V j).starProjection) i.castSucc)) (f i) =
+      f 0 + (1 - (V 0).starProjection) (∑ i : Fin n, (star (projectionSweepPrefix
+        (fun j ↦ (V j.succ).starProjection) i.castSucc)) (f i.succ)) := by
+  let P := fun j ↦ (V j).starProjection
+  rw [Fin.sum_univ_succ]
+  have h0 :
+      (star (projectionSweepPrefix P (0 : Fin (n + 1)).castSucc)) (f 0) = f 0 := by
+    rw [Fin.castSucc_zero, projectionSweepPrefix_zero, star_one, one_apply_eq_self]
+  rw [h0]
+  refine congrArg (f 0 + ·) ?_
+  rw [map_sum]
+  refine Finset.sum_congr rfl fun i _ ↦ ?_
+  rw [Fin.castSucc_succ i, star_projectionSweepPrefix_succ_mul V i.castSucc]
+  rfl
+
+/-- Projecting successive tails and applying the adjoint partial products recovers the sum. -/
+theorem sum_star_prefix_decompositionTail [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) (hV : ∀ i, (V i).HasOrthogonalProjection)
+    (w : ∀ i, V i) :
+    ∑ i, (star (projectionSweepPrefix (fun j ↦ (V j).starProjection) i.castSucc))
+        ((V i).starProjection (decompositionTail (fun j ↦ (w j).val) i.val)) =
+      ∑ i, (w i).val := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    let _ : ∀ i, (V i).HasOrthogonalProjection := hV
+    let P := fun i ↦ (V i).starProjection
+    let V' := fun i : Fin n ↦ V i.succ
+    let w' := fun i : Fin n ↦ w i.succ
+    have hV' : ∀ i, (V' i).HasOrthogonalProjection := fun i ↦ hV i.succ
+    have ih' := ih V' hV' w'
+    let y := fun i ↦
+      (V i).starProjection (decompositionTail (fun j ↦ (w j).val) i.val)
+    have hy (i : Fin n) : y i.succ =
+        (V' i).starProjection (decompositionTail (fun j ↦ (w' j).val) i.val) := by
+      dsimp only [y, V', w']
+      rw [show (i.succ).val = i.val + 1 from Fin.val_succ i, decompositionTail_succ]
+    rw [sum_star_projectionSweepPrefix_succ V y]
+    have hsum : (∑ i : Fin n, (star (projectionSweepPrefix
+        (fun j ↦ (V j.succ).starProjection) i.castSucc)) (y i.succ)) =
+        ∑ i, (w' i).val := by
+      dsimp only [V'] at ih' ⊢
+      simp_rw [hy]
+      exact ih'
+    rw [hsum, Fin.sum_univ_succ]
+    have hy0 : y 0 = (V 0).starProjection (∑ i, (w i).val) := by
+      dsimp only [y]
+      rw [Fin.val_zero, decompositionTail_zero]
+    rw [hy0, Fin.sum_univ_succ, map_add,
+      (Submodule.starProjection_eq_self_iff).mpr (w 0).property, sub_apply,
+      one_apply_eq_self]
+    dsimp only [w']
+    abel
+
+/-- Every adjoint partial-product combination comes from a subspace decomposition. -/
+theorem exists_decomposition_of_sum_star_prefix [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) (hV : ∀ i, (V i).HasOrthogonalProjection)
+    (z : ∀ i, V i) :
+    ∃ w : ∀ i, V i, ∑ i, (w i).val =
+        ∑ i, (star (projectionSweepPrefix (fun j ↦ (V j).starProjection) i.castSucc))
+          (z i).val ∧
+      ∀ i, (V i).starProjection (decompositionTail (fun j ↦ (w j).val) i.val) =
+        (z i).val := by
+  induction n with
+  | zero =>
+    refine ⟨fun i ↦ i.elim0, ?_, fun i ↦ i.elim0⟩
+    simp
+  | succ n ih =>
+    let _ : ∀ i, (V i).HasOrthogonalProjection := hV
+    let P := fun i ↦ (V i).starProjection
+    let V' := fun i : Fin n ↦ V i.succ
+    let z' := fun i : Fin n ↦ z i.succ
+    have hV' : ∀ i, (V' i).HasOrthogonalProjection := fun i ↦ hV i.succ
+    obtain ⟨w', hwsum, hwproj⟩ := ih V' hV' z'
+    let v' : H := ∑ i, (w' i).val
+    let u : H := (z 0).val - P 0 v'
+    have hu : u ∈ V 0 :=
+      Submodule.sub_mem _ (z 0).property ((V 0).starProjection_apply_mem v')
+    let w : ∀ i, V i := Fin.cases ⟨u, hu⟩ w'
+    refine ⟨w, ?_, ?_⟩
+    · rw [sum_star_projectionSweepPrefix_succ V (fun i ↦ (z i).val), Fin.sum_univ_succ]
+      simp only [w, Fin.cases_zero, Fin.cases_succ, sub_apply, one_apply_eq_self]
+      dsimp only [u, v', P, V', z']
+      rw [hwsum]
+      abel
+    · intro i
+      refine Fin.cases ?_ ?_ i
+      · rw [Fin.val_zero, decompositionTail_zero, Fin.sum_univ_succ]
+        simp only [w, Fin.cases_zero, Fin.cases_succ, map_add,
+          (Submodule.starProjection_eq_self_iff).mpr hu]
+        dsimp only [u, v', P]
+        abel
+      · intro j
+        rw [show (j.succ).val = j.val + 1 from Fin.val_succ j, decompositionTail_succ]
+        have hs : (fun t : Fin n ↦ (w t.succ).val) = fun t ↦ (w' t).val := by
+          funext t
+          simp [w, Fin.cases_succ]
+        rw [hs]
+        simpa [w, Fin.cases_succ, V', z'] using hwproj j
+
+/-- The quadratic form of `1 - E⋆ E` is the squared norm lost by `E`. -/
+theorem inner_one_sub_star_mul_self [CompleteSpace H] (E : H →L[ℝ] H) (v : H) :
+    inner ℝ ((1 - star E * E) v) v = ‖v‖ ^ 2 - ‖E v‖ ^ 2 := by
+  simp only [sub_apply, one_apply_eq_self, mul_apply_eq_comp, inner_sub_left,
+    ContinuousLinearMap.star_eq_adjoint, E.adjoint_inner_left, real_inner_self_eq_norm_sq]
+
+/-- An orthogonal projection contributes only its own squared norm to the quadratic form. -/
+theorem inner_starProjection_self_eq_norm_sq {V : Submodule ℝ H} [V.HasOrthogonalProjection]
+    (y : H) : inner ℝ (V.starProjection y) y = ‖V.starProjection y‖ ^ 2 := by
+  have h := V.starProjection_inner_eq_zero y (V.starProjection y)
+    (V.starProjection_apply_mem y)
+  rw [inner_sub_left, sub_eq_zero] at h
+  rw [real_inner_comm y (V.starProjection y), h, real_inner_self_eq_norm_sq]
+
+/-- The sweep defect equals the sum of the successive projected corrections. -/
+theorem one_sub_star_mul_projectionSweep_eq [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection] :
+    let P := fun i ↦ (V i).starProjection
+    1 - star (projectionSweep P) * projectionSweep P =
+      ∑ i, star (projectionSweepPrefix P i.castSucc) * P i *
+        projectionSweepPrefix P i.castSucc := by
+  dsimp only
+  let P := fun i ↦ (V i).starProjection
+  let E := projectionSweep P
+  let S := 1 - star E * E
+  let T := ∑ i, star (projectionSweepPrefix P i.castSucc) * P i *
+    projectionSweepPrefix P i.castSucc
+  have hquad (v : H) : inner ℝ (S v) v = inner ℝ (T v) v := by
+    rw [inner_one_sub_star_mul_self]
+    have hT : inner ℝ (T v) v =
+        ∑ i, ‖P i (projectionSweepPrefix P i.castSucc v)‖ ^ 2 := by
+      simp only [T, sum_apply, mul_apply_eq_comp, sum_inner]
+      refine Finset.sum_congr rfl fun i _ ↦ ?_
+      rw [ContinuousLinearMap.star_eq_adjoint,
+        (projectionSweepPrefix P i.castSucc).adjoint_inner_left,
+        inner_starProjection_self_eq_norm_sq]
+    rw [hT]
+    have h := norm_sq_sub_projectionSweep_eq_sum_prefix V v
+    dsimp only at h
+    linarith
+  have hsym : ((S - T : H →L[ℝ] H) : H →ₗ[ℝ] H).IsSymmetric := by
+    intro x y
+    rw [ContinuousLinearMap.toLinearMap_sub, LinearMap.sub_apply, LinearMap.sub_apply,
+      inner_sub_left, inner_sub_right]
+    have hS : inner ℝ (S x) y = inner ℝ x (S y) :=
+      ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mp
+        ((IsSelfAdjoint.one _).sub (IsSelfAdjoint.star_mul_self E)) x y
+    have hT : inner ℝ (T x) y = inner ℝ x (T y) := by
+      simp only [T, sum_apply, mul_apply_eq_comp]
+      rw [sum_inner, inner_sum]
+      refine Finset.sum_congr rfl fun i _ ↦ ?_
+      simp_rw [ContinuousLinearMap.star_eq_adjoint]
+      let A := projectionSweepPrefix P i.castSucc
+      have h1 := A.adjoint_inner_left y ((P i) (A x))
+      have h2 := (V i).starProjection_isSymmetric (A x) (A y)
+      have h3 := (real_inner_comm (A x) ((P i) (A y))).symm
+      have h4 := (A.adjoint_inner_left x ((P i) (A y))).symm
+      have h5 := (real_inner_comm (A.adjoint ((P i) (A y))) x).symm
+      exact h1.trans (h2.trans (h3.trans (h4.trans h5)))
+    simp only [ContinuousLinearMap.coe_coe]
+    rw [hS, hT]
+  have hzero : ((S - T : H →L[ℝ] H) : H →ₗ[ℝ] H) = 0 :=
+    hsym.inner_map_self_eq_zero.mp fun v ↦ by
+      rw [ContinuousLinearMap.toLinearMap_sub, LinearMap.sub_apply, inner_sub_left, sub_eq_zero]
+      exact hquad v
+  ext v
+  have hv := congr_arg (fun f : H →ₗ[ℝ] H ↦ f v) hzero
+  rw [ContinuousLinearMap.toLinearMap_sub, LinearMap.sub_apply, LinearMap.zero_apply,
+    sub_eq_zero] at hv
+  exact hv
+
+/-- A vector fixed by every projection in a spanning family, along the whole sweep, is zero. -/
+theorem eq_zero_of_sum_prefix_projection_eq_zero {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (hspan : ∀ v : H, ∃ w : ∀ i, V i, v = ∑ i, (w i).val) {v : H}
+    (hv : ∑ i, ‖(V i).starProjection (projectionSweepPrefix
+      (fun j ↦ (V j).starProjection) i.castSucc v)‖ ^ 2 = 0) : v = 0 := by
+  let P := fun i ↦ (V i).starProjection
+  have h0 (i : Fin n) : P i (projectionSweepPrefix P i.castSucc v) = 0 := by
+    have hi := (Finset.sum_eq_zero_iff_of_nonneg (fun _ _ ↦ sq_nonneg _)).mp hv i
+      (Finset.mem_univ i)
+    exact norm_eq_zero.mp (sq_eq_zero_iff.mp hi)
+  have hprefix (k : Fin (n + 1)) : projectionSweepPrefix P k v = v := by
+    induction k using Fin.induction with
+    | zero => simp [projectionSweepPrefix_zero, one_apply_eq_self]
+    | succ i ih =>
+      have hPi : P i v = 0 := by
+        rw [← ih]
+        exact h0 i
+      rw [projectionSweepPrefix_succ, mul_apply_eq_comp, ih, sub_apply, one_apply_eq_self,
+        hPi, sub_zero]
+  obtain ⟨w, hw⟩ := hspan v
+  have hinner : inner ℝ v v = 0 := by
+    nth_rw 2 [hw]
+    rw [inner_sum]
+    refine Finset.sum_eq_zero fun i _ ↦ ?_
+    have hzero := (V i).starProjection_inner_eq_zero v (w i).val (w i).property
+    rw [inner_sub_left, sub_eq_zero] at hzero
+    rw [hzero, ← hprefix i.castSucc, h0 i, inner_zero_left]
+  exact inner_self_eq_zero.mp hinner
+
+/-- The sweep defect is injective when the subspaces span. -/
+theorem injective_sweepDefect [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (hspan : ∀ v : H, ∃ w : ∀ i, V i, v = ∑ i, (w i).val) :
+    Function.Injective (1 - star (projectionSweep (fun i ↦ (V i).starProjection)) *
+      projectionSweep (fun i ↦ (V i).starProjection) : H →L[ℝ] H) := by
+  let P := fun i ↦ (V i).starProjection
+  let S := 1 - star (projectionSweep P) * projectionSweep P
+  intro a b hab
+  have hsub : S (a - b) = 0 := by rw [map_sub, hab, sub_self]
+  have hsum : ∑ i, ‖P i (projectionSweepPrefix P i.castSucc (a - b))‖ ^ 2 = 0 := by
+    have hinner := inner_one_sub_star_mul_self (projectionSweep P) (a - b)
+    have hnorm := norm_sq_sub_projectionSweep_eq_sum_prefix V (a - b)
+    dsimp only at hnorm
+    rw [hsub, inner_zero_left] at hinner
+    linarith
+  exact sub_eq_zero.mp (eq_zero_of_sum_prefix_projection_eq_zero V hspan hsum)
+
+/-- Every subspace decomposition costs at least the sweep-defect energy of a preimage. -/
+theorem inner_le_sum_cumulative [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection] (x : H)
+    (w : ∀ i, V i)
+    (hv : ∑ i, (w i).val = (1 - star (projectionSweep (fun i ↦ (V i).starProjection)) *
+      projectionSweep (fun i ↦ (V i).starProjection)) x) :
+    inner ℝ ((1 - star (projectionSweep (fun i ↦ (V i).starProjection)) *
+        projectionSweep (fun i ↦ (V i).starProjection)) x) x ≤
+      ∑ i, ‖(V i).starProjection
+        (decompositionTail (fun j ↦ (w j).val) i.val)‖ ^ 2 := by
+  let P := fun i ↦ (V i).starProjection
+  let E := projectionSweep P
+  let S := 1 - star E * E
+  have hvS : ∑ i, (w i).val = S x := by simpa [S, E, P] using hv
+  let y := fun i ↦ P i (decompositionTail (fun j ↦ (w j).val) i.val)
+  let z := fun i ↦ P i (projectionSweepPrefix P i.castSucc x)
+  have hy : ∑ i, (star (projectionSweepPrefix P i.castSucc)) (y i) = S x := by
+    simpa [y, P] using (sum_star_prefix_decompositionTail V (fun i ↦ inferInstance) w).trans hvS
+  have henergy : ∑ i, ‖z i‖ ^ 2 = inner ℝ (S x) x := by
+    have hinner := inner_one_sub_star_mul_self E x
+    have hnorm := norm_sq_sub_projectionSweep_eq_sum_prefix V x
+    dsimp only at hnorm
+    calc
+      ∑ i, ‖z i‖ ^ 2 = ‖x‖ ^ 2 - ‖E x‖ ^ 2 := by simpa [z, P] using hnorm.symm
+      _ = inner ℝ (S x) x := by simpa [S, E] using hinner.symm
+  have hcross : ∑ i, inner ℝ (y i) (z i) = inner ℝ (S x) x := by
+    have hterm (i : Fin n) : inner ℝ (y i) (z i) =
+        inner ℝ (y i) (projectionSweepPrefix P i.castSucc x) := by
+      have hyV : y i ∈ V i := (V i).starProjection_apply_mem _
+      have hzero := (V i).starProjection_inner_eq_zero
+        (projectionSweepPrefix P i.castSucc x) (y i) hyV
+      rw [inner_sub_left, sub_eq_zero] at hzero
+      rw [real_inner_comm (z i) (y i)]
+      dsimp only [z]
+      rw [← hzero, real_inner_comm]
+    simp_rw [hterm]
+    rw [← hy, sum_inner]
+    refine Finset.sum_congr rfl fun i _ ↦ ?_
+    rw [ContinuousLinearMap.star_eq_adjoint]
+    exact ((projectionSweepPrefix P i.castSucc).adjoint_inner_left x (y i)).symm
+  have hnn : 0 ≤ ∑ i, ‖y i - z i‖ ^ 2 := Finset.sum_nonneg fun _ _ ↦ sq_nonneg _
+  have hexpand : ∑ i, ‖y i - z i‖ ^ 2 =
+      ∑ i, ‖y i‖ ^ 2 + ∑ i, ‖z i‖ ^ 2 - 2 * ∑ i, inner ℝ (y i) (z i) := by
+    simp only [norm_sub_sq_real, Finset.sum_add_distrib, Finset.sum_sub_distrib, Finset.mul_sum]
+    ring
+  linarith [hnn, hexpand, henergy, hcross]
+
+/-- The strict tail energy of a decomposition is minimized by a sweep-defect preimage. -/
+theorem isLeast_strictTailEnergy [CompleteSpace H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection] (v x : H)
+    (hx : (1 - star (projectionSweep (fun i ↦ (V i).starProjection)) *
+      projectionSweep (fun i ↦ (V i).starProjection)) x = v) :
+    IsLeast {s : ℝ | ∃ w : ∀ i, V i, v = ∑ i, (w i).val ∧
+      s = ∑ i, ‖(V i).starProjection
+        (∑ j ∈ Finset.univ.filter (i < ·), (w j).val)‖ ^ 2}
+      (inner ℝ v x - ‖v‖ ^ 2) := by
+  let P := fun i ↦ (V i).starProjection
+  let E := projectionSweep P
+  let S := 1 - star E * E
+  have hxS : S x = v := by simpa [S, E, P] using hx
+  have hγ : inner ℝ (S x) x = inner ℝ v x := by rw [hxS]
+  let z : ∀ i, V i := fun i ↦ ⟨P i (projectionSweepPrefix P i.castSucc x),
+    (V i).starProjection_apply_mem _⟩
+  have hz : ∑ i, (star (projectionSweepPrefix P i.castSucc)) (z i).val = v := by
+    have hST := one_sub_star_mul_projectionSweep_eq V
+    have happ := congrArg (fun A : H →L[ℝ] H ↦ A x) hST
+    simpa [z, P, S, E, hxS, sum_apply, mul_apply_eq_comp] using happ.symm
+  obtain ⟨w, hw, hproj⟩ := exists_decomposition_of_sum_star_prefix V (fun _ ↦ inferInstance) z
+  rw [hz] at hw
+  have hstrict (w' : ∀ i, V i) (hw' : ∑ i, (w' i).val = v) :
+      ∑ i, ‖P i (∑ j ∈ Finset.univ.filter (i < ·), (w' j).val)‖ ^ 2 =
+        ∑ i, ‖P i (decompositionTail (fun j ↦ (w' j).val) i.val)‖ ^ 2 - ‖v‖ ^ 2 := by
+    have hs := sum_tail_norm_sq_eq_sub V w'
+    simp_rw [decompositionTail_filter_lt] at hs
+    simpa [P, hw'] using hs
+  have hmem : inner ℝ v x - ‖v‖ ^ 2 =
+      ∑ i, ‖P i (∑ j ∈ Finset.univ.filter (i < ·), (w j).val)‖ ^ 2 := by
+    rw [hstrict w hw]
+    have hcum : ∑ i, ‖P i (decompositionTail (fun j ↦ (w j).val) i.val)‖ ^ 2 =
+        ∑ i, ‖(z i).val‖ ^ 2 := by
+      refine Finset.sum_congr rfl fun i _ ↦ ?_
+      rw [hproj]
+    have henergy : ∑ i, ‖(z i).val‖ ^ 2 = inner ℝ v x := by
+      have hinner := inner_one_sub_star_mul_self E x
+      have hnorm := norm_sq_sub_projectionSweep_eq_sum_prefix V x
+      dsimp only at hnorm
+      calc
+        ∑ i, ‖(z i).val‖ ^ 2 = ‖x‖ ^ 2 - ‖E x‖ ^ 2 := by
+          simpa [z, P] using hnorm.symm
+        _ = inner ℝ (S x) x := by simpa [S, E] using hinner.symm
+        _ = inner ℝ v x := by rw [hxS]
+    linarith
+  refine ⟨⟨w, hw.symm, hmem⟩, ?_⟩
+  rintro _ ⟨w', hw', rfl⟩
+  have hle := inner_le_sum_cumulative V x w' (hw'.symm.trans hxS.symm)
+  have hs := hstrict w' hw'.symm
+  linarith [hγ]
+
+/-- Minimum Rayleigh quotient of the sweep defect, and the norm identity. -/
+theorem norm_sq_projectionSweep_rayleigh [FiniteDimensional ℝ H] [Nontrivial H] {n : ℕ}
+    (V : Fin n → Submodule ℝ H) [∀ i, (V i).HasOrthogonalProjection]
+    (hspan : ∀ v : H, ∃ w : ∀ i, V i, v = ∑ i, (w i).val) :
+    let P := fun i ↦ (V i).starProjection
+    let E := projectionSweep P
+    let S := 1 - star E * E
+    let Seq := (LinearEquiv.ofInjectiveEndo S.toLinearMap
+      (injective_sweepDefect V hspan)).toContinuousLinearEquiv
+    let μ : ℝ := ⨅ x : { x : H // x ≠ 0 },
+      RCLike.re (inner ℝ (S ↑x) ↑x) / ‖(x : H)‖ ^ 2
+    ‖E‖ ^ 2 = 1 - μ ∧ 0 < μ ∧
+      (∀ v, ‖v‖ = 1 → inner ℝ (Seq.symm v) v ≤ μ⁻¹) ∧
+      ∃ v, ‖v‖ = 1 ∧ inner ℝ (Seq.symm v) v = μ⁻¹ := by
+  let _ : CompleteSpace H := FiniteDimensional.completeSpace ℝ H
+  dsimp only
+  let P := fun i ↦ (V i).starProjection
+  let E := projectionSweep P
+  let S := 1 - star E * E
+  have hinj := injective_sweepDefect V hspan
+  let Seq := (LinearEquiv.ofInjectiveEndo S.toLinearMap hinj).toContinuousLinearEquiv
+  have hSeq : (Seq : H →L[ℝ] H) = S := by
+    ext v
+    rfl
+  let μ : ℝ := ⨅ x : { x : H // x ≠ 0 },
+    RCLike.re (inner ℝ (S ↑x) ↑x) / ‖(x : H)‖ ^ 2
+  have hSsa : IsSelfAdjoint S :=
+    (IsSelfAdjoint.one _).sub (IsSelfAdjoint.star_mul_self E)
+  have hSlin : (S : H →ₗ[ℝ] H).IsSymmetric :=
+    ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mp hSsa
+  have hμev : Module.End.HasEigenvalue (S : H →ₗ[ℝ] H) μ := by
+    simpa [μ] using hSlin.hasEigenvalue_iInf_of_finiteDimensional
+  have hnn (x : { x : H // x ≠ 0 }) :
+      0 ≤ RCLike.re (inner ℝ (S ↑x) ↑x) / ‖(x : H)‖ ^ 2 := by
+    have hform := inner_one_sub_star_mul_self E x.val
+    have hnorm := norm_sq_sub_projectionSweep_eq_sum_prefix V x.val
+    dsimp only at hnorm
+    have hle : ‖E x.val‖ ^ 2 ≤ ‖x.val‖ ^ 2 := by
+      have hsum : 0 ≤ ∑ i, ‖P i (projectionSweepPrefix P i.castSucc x.val)‖ ^ 2 :=
+        Finset.sum_nonneg fun _ _ ↦ sq_nonneg _
+      linarith
+    rw [hform, RCLike.re_to_real]
+    exact div_nonneg (sub_nonneg.mpr hle) (sq_nonneg _)
+  have hμ0 : 0 ≤ μ := Real.iInf_nonneg hnn
+  have hbd : BddBelow (Set.range fun x : { x : H // x ≠ 0 } ↦
+      RCLike.re (inner ℝ (S ↑x) ↑x) / ‖(x : H)‖ ^ 2) :=
+    ⟨0, by rintro _ ⟨x, rfl⟩; exact hnn x⟩
+  obtain ⟨x, hx⟩ := hμev.exists_hasEigenvector
+  have hx0 : x ≠ 0 := hx.2
+  have hxS : S x = μ • x := hx.apply_eq_smul
+  have hμpos : 0 < μ := by
+    have hμne : μ ≠ 0 := by
+      intro hμ
+      have hxzero : S x = 0 := by simp [hxS, hμ]
+      have hsum : ∑ i, ‖P i (projectionSweepPrefix P i.castSucc x)‖ ^ 2 = 0 := by
+        have hinner := inner_one_sub_star_mul_self E x
+        have hnorm := norm_sq_sub_projectionSweep_eq_sum_prefix V x
+        dsimp only at hnorm
+        rw [hxzero, inner_zero_left] at hinner
+        linarith
+      exact hx0 (eq_zero_of_sum_prefix_projection_eq_zero V hspan hsum)
+    exact lt_of_le_of_ne hμ0 hμne.symm
+  obtain ⟨u0, hu0⟩ := exists_ne (0 : H)
+  have hμle1 : μ ≤ 1 := by
+    have hle : μ ≤ RCLike.re (inner ℝ (S u0) u0) / ‖u0‖ ^ 2 := ciInf_le hbd ⟨u0, hu0⟩
+    have hform := inner_one_sub_star_mul_self E u0
+    rw [hform, RCLike.re_to_real] at hle
+    have hpos : 0 < ‖u0‖ ^ 2 := by
+      rw [sq_pos_iff, norm_ne_zero_iff]
+      exact hu0
+    have hsub : ‖u0‖ ^ 2 - ‖E u0‖ ^ 2 ≤ ‖u0‖ ^ 2 := by
+      have := sq_nonneg ‖E u0‖
+      linarith
+    exact hle.trans ((div_le_one₀ hpos).mpr hsub)
+  let u := (‖x‖⁻¹ : ℝ) • x
+  have hu1 : ‖u‖ = 1 := by
+    rw [norm_smul, Real.norm_of_nonneg (inv_nonneg.mpr (norm_nonneg _)),
+      inv_mul_cancel₀ (norm_ne_zero_iff.mpr hx0)]
+  have hSu : S u = μ • u := by
+    dsimp only [u]
+    rw [map_smul, hxS, smul_smul, smul_smul, mul_comm]
+  let R := star E * E
+  have hR : R = 1 - S := by
+    dsimp only [R, S]
+    rw [sub_sub_cancel]
+  have hRu : R u = (1 - μ) • u := by
+    rw [hR, sub_apply, one_apply_eq_self, hSu, sub_smul, one_smul]
+  have hray : R.rayleighQuotient u = 1 - μ := by
+    simp only [ContinuousLinearMap.rayleighQuotient, ContinuousLinearMap.reApplyInnerSelf_apply,
+      hRu, real_inner_smul_left, real_inner_self_eq_norm_sq, hu1, RCLike.re_to_real, one_pow,
+      div_one, mul_one]
+  have hRy (y : H) (hy : y ≠ 0) : |R.rayleighQuotient y| ≤ 1 - μ := by
+    have hform := inner_one_sub_star_mul_self E y
+    have hle : μ ≤ (‖y‖ ^ 2 - ‖E y‖ ^ 2) / ‖y‖ ^ 2 := by
+      have hci := ciInf_le hbd ⟨y, hy⟩
+      rw [hform, RCLike.re_to_real] at hci
+      exact hci
+    have hRform : inner ℝ (R y) y = ‖E y‖ ^ 2 := by
+      simp only [R, mul_apply_eq_comp, ContinuousLinearMap.star_eq_adjoint,
+        E.adjoint_inner_left, real_inner_self_eq_norm_sq]
+    have hquot : R.rayleighQuotient y = ‖E y‖ ^ 2 / ‖y‖ ^ 2 := by
+      simp only [ContinuousLinearMap.rayleighQuotient, ContinuousLinearMap.reApplyInnerSelf_apply,
+        hRform, RCLike.re_to_real]
+    rw [abs_of_nonneg (by rw [hquot]; exact div_nonneg (sq_nonneg _) (sq_nonneg _)), hquot]
+    have hdiv : ‖E y‖ ^ 2 / ‖y‖ ^ 2 = 1 - (‖y‖ ^ 2 - ‖E y‖ ^ 2) / ‖y‖ ^ 2 := by
+      have hself : ‖y‖ ^ 2 / ‖y‖ ^ 2 = 1 :=
+        div_self (pow_ne_zero 2 (norm_ne_zero_iff.mpr hy))
+      rw [← div_sub_div_same, hself]
+      ring
+    rw [hdiv]
+    linarith
+  have hsup : ⨆ y, |R.rayleighQuotient y| = 1 - μ := by
+    apply le_antisymm
+    · refine ciSup_le fun y ↦ ?_
+      by_cases hy : y = 0
+      · simp [hy, ContinuousLinearMap.rayleighQuotient_apply_zero, sub_nonneg.mpr hμle1]
+      · exact hRy y hy
+    · have habs : |1 - μ| = 1 - μ := abs_of_nonneg (sub_nonneg.mpr hμle1)
+      rw [← habs, ← hray]
+      exact le_ciSup R.bddAbove_rayleighQuotient u
+  have hEnorm : ‖E‖ ^ 2 = 1 - μ := by
+    have hRnorm : ‖R‖ = 1 - μ := by
+      rw [ContinuousLinearMap.norm_eq_iSup_rayleighQuotient R
+        (ContinuousLinearMap.isSelfAdjoint_iff_isSymmetric.mp
+          (IsSelfAdjoint.star_mul_self E)), hsup]
+    rw [← hRnorm, pow_two]
+    dsimp only [R]
+    rw [ContinuousLinearMap.star_eq_adjoint, ContinuousLinearMap.mul_def]
+    exact E.norm_adjoint_comp_self.symm
+  have hpre (v : H) : S (Seq.symm v) = v := by
+    rw [← hSeq, ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.apply_symm_apply]
+  have hle (v : H) (hv : ‖v‖ = 1) : inner ℝ (Seq.symm v) v ≤ μ⁻¹ := by
+    let x := Seq.symm v
+    have hxS : S x = v := hpre v
+    have hx0 : x ≠ 0 := by
+      intro hx
+      have hv0 : v = 0 := by rw [← hxS, hx, map_zero]
+      simp [hv0] at hv
+    have hrayμ : μ ≤ inner ℝ (S x) x / ‖x‖ ^ 2 := by
+      have hci := ciInf_le hbd ⟨x, hx0⟩
+      have hform := inner_one_sub_star_mul_self E x
+      rw [hform, RCLike.re_to_real, Subtype.coe_mk, ← hform] at hci
+      dsimp only [μ]
+      exact hci
+    have hγ : inner ℝ (S x) x = inner ℝ x v := by
+      rw [hxS, real_inner_comm]
+    have hpos : 0 < ‖x‖ := norm_pos_iff.mpr hx0
+    have hγle : inner ℝ x v ≤ ‖x‖ := by
+      have h := real_inner_le_norm x v
+      rw [hv, mul_one] at h
+      exact h
+    have hμx : μ * ‖x‖ ≤ 1 := by
+      have hmul : μ * ‖x‖ ^ 2 ≤ inner ℝ (S x) x :=
+        (le_div_iff₀ (sq_pos_of_pos hpos)).mp hrayμ
+      have hlin : inner ℝ (S x) x ≤ ‖x‖ := by
+        rw [hγ]
+        exact hγle
+      have hsq : μ * ‖x‖ ^ 2 ≤ ‖x‖ := hmul.trans hlin
+      rw [pow_two, ← mul_assoc, mul_comm] at hsq
+      exact (mul_le_iff_le_one_right hpos).mp hsq
+    calc
+      inner ℝ x v ≤ ‖x‖ := hγle
+      _ ≤ μ⁻¹ := by
+        simpa using (le_inv_mul_iff₀ hμpos).mpr hμx
+  have hex : ∃ v, ‖v‖ = 1 ∧ inner ℝ (Seq.symm v) v = μ⁻¹ := by
+    refine ⟨u, hu1, ?_⟩
+    have hx : S (μ⁻¹ • u) = u := by
+      rw [map_smul, hSu, smul_smul, inv_mul_cancel₀ hμpos.ne', one_smul]
+    have hinv : Seq.symm u = μ⁻¹ • u := by
+      apply hinj
+      rw [hpre, hx]
+    rw [hinv, real_inner_smul_left, real_inner_self_eq_norm_sq, hu1, one_pow, mul_one]
+  exact ⟨hEnorm, hμpos, hle, hex⟩
+
 /-- **Gap 20.6.** Xu--Zikatanov identity for exact subspace correction, with
 orthogonal projections taken in the energy inner product. -/
 theorem norm_projectionSweep_sq_eq_xuZikatanov [FiniteDimensional ℝ H] {n : ℕ}
@@ -224,7 +991,64 @@ theorem norm_projectionSweep_sq_eq_xuZikatanov [FiniteDimensional ℝ H] {n : �
       t = sInf {s : ℝ | ∃ w : ∀ i, V i, v = (∑ i, (w i).val) ∧
         s = ∑ i, ‖P i (∑ j ∈ Finset.univ.filter (i < ·), (w j).val)‖ ^ 2}}
     ‖projectionSweep P‖ ^ 2 = 1 - (1 + c)⁻¹ := by
-  sorry
+  dsimp only
+  by_cases hsub : Subsingleton H
+  · let P := fun i ↦ (V i).starProjection
+    have hempty : {t : ℝ | ∃ v : H, ‖v‖ = 1 ∧
+        t = sInf {s : ℝ | ∃ w : ∀ i, V i, v = ∑ i, (w i).val ∧
+          s = ∑ i, ‖P i (∑ j ∈ Finset.univ.filter (i < ·), (w j).val)‖ ^ 2}} = ∅ := by
+      ext t
+      simp only [Set.mem_empty_iff_false, iff_false]
+      rintro ⟨v, hv, -⟩
+      have hv0 : v = 0 := @Subsingleton.elim _ hsub v 0
+      simp [hv0] at hv
+    have hnorm : ‖projectionSweep P‖ = 0 := by
+      apply le_antisymm
+      · refine ContinuousLinearMap.opNorm_le_bound (projectionSweep P) le_rfl fun v ↦ ?_
+        have hv0 : v = 0 := @Subsingleton.elim _ hsub v 0
+        simp [hv0]
+      · exact norm_nonneg _
+    rw [hempty, Real.sSup_empty, hnorm]
+    norm_num
+  · let _ : Nontrivial H := not_subsingleton_iff_nontrivial.mp hsub
+    let _ : CompleteSpace H := FiniteDimensional.completeSpace ℝ H
+    let P := fun i ↦ (V i).starProjection
+    let E := projectionSweep P
+    let S := 1 - star E * E
+    have hray := norm_sq_projectionSweep_rayleigh V hspan
+    simp only at hray
+    obtain ⟨hEnorm, hμpos, hle, hex⟩ := hray
+    let Seq := (LinearEquiv.ofInjectiveEndo S.toLinearMap
+      (injective_sweepDefect V hspan)).toContinuousLinearEquiv
+    let μ : ℝ := ⨅ x : { x : H // x ≠ 0 },
+      RCLike.re (inner ℝ (S ↑x) ↑x) / ‖(x : H)‖ ^ 2
+    have hμ : ‖E‖ ^ 2 = 1 - μ := hEnorm
+    have hgreat : IsGreatest {t : ℝ | ∃ v : H, ‖v‖ = 1 ∧
+        t = sInf {s : ℝ | ∃ w : ∀ i, V i, v = ∑ i, (w i).val ∧
+          s = ∑ i, ‖P i (∑ j ∈ Finset.univ.filter (i < ·), (w j).val)‖ ^ 2}}
+        (μ⁻¹ - 1) := by
+      refine ⟨?_, ?_⟩
+      · obtain ⟨v, hv, hγ⟩ := hex
+        refine ⟨v, hv, ?_⟩
+        have hx : S (Seq.symm v) = v := by
+          have hSeq : (Seq : H →L[ℝ] H) = S := by
+            ext y
+            rfl
+          rw [← hSeq, ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.apply_symm_apply]
+        rw [(isLeast_strictTailEnergy V v (Seq.symm v) (by simpa [S, E, P] using hx)).csInf_eq,
+          (real_inner_comm v (Seq.symm v)).symm, hγ, hv, one_pow]
+      · rintro _ ⟨v, hv, rfl⟩
+        have hx : S (Seq.symm v) = v := by
+          have hSeq : (Seq : H →L[ℝ] H) = S := by
+            ext y
+            rfl
+          rw [← hSeq, ContinuousLinearEquiv.coe_coe, ContinuousLinearEquiv.apply_symm_apply]
+        rw [(isLeast_strictTailEnergy V v (Seq.symm v) (by simpa [S, E, P] using hx)).csInf_eq,
+          (real_inner_comm v (Seq.symm v)).symm, hv, one_pow]
+        exact sub_le_sub_right (hle v hv) 1
+    rw [hgreat.csSup_eq, hμ]
+    have hsum : 1 + (μ⁻¹ - 1) = μ⁻¹ := by ring
+    rw [hsum, inv_inv]
 
 /-- The inverse quadratic energy minimized over a coarse space is the energy
 of the inverse compression on its orthogonal complement. -/
