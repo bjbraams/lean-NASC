@@ -5,6 +5,10 @@ public import Mathlib.Probability.Distributions.Gaussian.Multivariate
 public import Mathlib.Probability.Independence.Basic
 
 import Mathlib.Probability.BorelCantelli
+import TauCeti.Analysis.Matrix.EuclideanLin
+import TauCeti.Probability.Distributions.Gaussian.Affine
+import TauCeti.Probability.Distributions.Gaussian.Density
+import TauCeti.Probability.Distributions.Gaussian.Sum
 
 /-!
 # Bayesian inverse problems
@@ -117,6 +121,251 @@ theorem gaussianObservationPotential_def {q : ℕ} (Γ : Matrix (Fin q) (Fin q) 
     gaussianObservationPotential Γ z = inner ℝ z ((Γ⁻¹).toEuclideanLin z) / 2 :=
   (rfl)
 
+open TauCeti.Probability
+
+/-- Prefactor `(2π)^{-q/2} (det Γ)^{-1/2}` of a nondegenerate Gaussian density on `Fin q`. -/
+private def gaussianPDFFactor {q : ℕ} (Γ : Matrix (Fin q) (Fin q) ℝ) : ℝ :=
+  (2 * Real.pi) ^ (-(Fintype.card (Fin q) : ℝ) / 2) * Γ.det ^ (-(1 : ℝ) / 2)
+
+/-- A positive semidefinite matrix induces a nonnegative Euclidean quadratic form. -/
+private theorem inner_toEuclideanLin_nonneg {n : ℕ} {A : Matrix (Fin n) (Fin n) ℝ}
+    (hA : A.PosSemidef) (z : EuclideanSpace ℝ (Fin n)) :
+    0 ≤ inner ℝ z (A.toEuclideanLin z) :=
+  (Matrix.isPositive_toEuclideanLin_iff.mpr hA).inner_nonneg_right z
+
+/-- The Gaussian observation potential of a positive definite covariance is nonnegative. -/
+private theorem gaussianObservationPotential_nonneg {q : ℕ} {Γ : Matrix (Fin q) (Fin q) ℝ}
+    (hΓ : Γ.PosDef) (z : EuclideanSpace ℝ (Fin q)) :
+    0 ≤ gaussianObservationPotential Γ z := by
+  rw [gaussianObservationPotential_def]
+  exact div_nonneg (inner_toEuclideanLin_nonneg hΓ.inv.posSemidef z) zero_le_two
+
+/-- The Gaussian density is the constant prefactor times the Gibbs weight of the potential. -/
+private theorem multivariateGaussianPDF_eq_factor_mul_gibbs {q : ℕ}
+    {Γ : Matrix (Fin q) (Fin q) ℝ} (hΓ : Γ.PosDef) (m y : EuclideanSpace ℝ (Fin q)) :
+    multivariateGaussianPDF m Γ y =
+      ENNReal.ofReal (gaussianPDFFactor Γ) *
+        gibbsLikelihood (gaussianObservationPotential Γ) (y - m) := by
+  have hreal := congrFun (multivariateGaussianPDFReal_def m Γ) y
+  have hfac : 0 ≤ gaussianPDFFactor Γ := by
+    dsimp [gaussianPDFFactor]
+    exact mul_nonneg (Real.rpow_nonneg (mul_nonneg zero_le_two Real.pi_nonneg) _)
+      (Real.rpow_nonneg hΓ.det_pos.le _)
+  have hexp : Real.exp (-inner ℝ (y - m) ((Γ⁻¹).toEuclideanLin (y - m)) / 2) =
+      Real.exp (-gaussianObservationPotential Γ (y - m)) := by
+    rw [gaussianObservationPotential_def]
+    have hneg : -inner ℝ (y - m) ((Γ⁻¹).toEuclideanLin (y - m)) / 2 =
+        -(inner ℝ (y - m) ((Γ⁻¹).toEuclideanLin (y - m)) / 2) := by ring
+    rw [hneg]
+  have hpre : (2 * Real.pi) ^ (-(Fintype.card (Fin q) : ℝ) / 2) *
+      Γ.det ^ (-(1 : ℝ) / 2) = gaussianPDFFactor Γ := by
+    rw [gaussianPDFFactor]
+  simp only [multivariateGaussianPDF_def]
+  rw [hreal, hpre, ENNReal.ofReal_mul hfac, hexp, gibbsLikelihood_def]
+
+/-- Translating a centered Gaussian shifts the mean and leaves the covariance unchanged. -/
+private theorem multivariateGaussian_zero_map_add {n : ℕ} {S : Matrix (Fin n) (Fin n) ℝ}
+    (hS : S.PosSemidef) (c : EuclideanSpace ℝ (Fin n)) :
+    (multivariateGaussian 0 S).map (fun z ↦ z + c) = multivariateGaussian c S := by
+  have hfun : (fun z : EuclideanSpace ℝ (Fin n) ↦
+      (1 : Matrix (Fin n) (Fin n) ℝ).toEuclideanLin z + c) = fun z ↦ z + c := by
+    funext z
+    rw [Matrix.toLpLin_one, LinearMap.id_apply]
+  rw [← hfun, map_affine_multivariateGaussian 0 hS 1 c]
+  simp only [Matrix.toLpLin_one, LinearMap.id_apply, Matrix.one_mul, Matrix.transpose_one,
+    Matrix.mul_one, zero_add]
+
+/-- For a probability prior, the Gaussian observation normalizer lies in `(0, 1]`. -/
+private theorem gaussianObservation_normalizer_bounds {X : Type*} [MeasurableSpace X]
+    {q : ℕ} (μ : Measure X) [IsProbabilityMeasure μ]
+    (G : X → EuclideanSpace ℝ (Fin q)) (hG : Measurable G)
+    {Γ : Matrix (Fin q) (Fin q) ℝ} (hΓ : Γ.PosDef) (y : EuclideanSpace ℝ (Fin q)) :
+    let Φ := fun x ↦ gaussianObservationPotential Γ (y - G x)
+    0 < ∫⁻ x, gibbsLikelihood Φ x ∂μ ∧ ∫⁻ x, gibbsLikelihood Φ x ∂μ ≤ 1 := by
+  intro Φ
+  have hmeas : Measurable (gibbsLikelihood Φ) := by
+    unfold Φ gibbsLikelihood gaussianObservationPotential
+    fun_prop
+  have hle (x) : gibbsLikelihood Φ x ≤ 1 := by
+    unfold Φ gibbsLikelihood
+    exact (ENNReal.ofReal_le_one).2
+      ((Real.exp_le_one_iff).2 (neg_nonpos.mpr (gaussianObservationPotential_nonneg hΓ _)))
+  have hupper : ∫⁻ x, gibbsLikelihood Φ x ∂μ ≤ 1 := by
+    calc
+      ∫⁻ x, gibbsLikelihood Φ x ∂μ ≤ ∫⁻ _, (1 : ℝ≥0∞) ∂μ := lintegral_mono hle
+      _ = 1 := by rw [lintegral_const, measure_univ, one_mul]
+  have hpos : ∀ x, gibbsLikelihood Φ x ≠ 0 := by
+    intro x
+    unfold Φ gibbsLikelihood
+    exact (ENNReal.ofReal_pos.2 (Real.exp_pos _)).ne'
+  have hsup : Function.support (gibbsLikelihood Φ) = Set.univ := by
+    ext x
+    simp [Function.mem_support, hpos x]
+  have hlower : 0 < ∫⁻ x, gibbsLikelihood Φ x ∂μ := by
+    rw [lintegral_pos_iff_support hmeas, hsup, measure_univ]
+    exact one_pos
+  exact ⟨hlower, hupper⟩
+
+/-- On the state set, the noise fiber of the joint rectangle is a translated observation. -/
+private theorem gaussian_joint_fiber {X : Type*} [MeasurableSpace X] {q : ℕ}
+    (G : X → EuclideanSpace ℝ (Fin q))
+    {Γ : Matrix (Fin q) (Fin q) ℝ} (hΓ : Γ.PosDef)
+    (f : X × EuclideanSpace ℝ (Fin q) → EuclideanSpace ℝ (Fin q) × X)
+    (hf : f = fun p ↦ (G p.1 + p.2, p.1))
+    {A : Set (EuclideanSpace ℝ (Fin q))} (hA : MeasurableSet A)
+    (B : Set X) (x : X) :
+    (multivariateGaussian 0 Γ) (Prod.mk x ⁻¹' (f ⁻¹' (A ×ˢ B))) =
+      B.indicator (fun x ↦ (multivariateGaussian (G x) Γ) A) x := by
+  rw [hf]
+  by_cases hx : x ∈ B
+  · rw [indicator_of_mem hx]
+    have hset : Prod.mk x ⁻¹' ((fun p : X × EuclideanSpace ℝ (Fin q) ↦
+        (G p.1 + p.2, p.1)) ⁻¹' (A ×ˢ B)) =
+        (fun z : EuclideanSpace ℝ (Fin q) ↦ z + G x) ⁻¹' A := by
+      ext z
+      simp only [mem_preimage, mem_prod, hx, and_true]
+      rw [add_comm]
+    rw [hset, ← Measure.map_apply (by fun_prop) hA,
+      multivariateGaussian_zero_map_add hΓ.posSemidef (G x)]
+  · rw [indicator_of_notMem hx]
+    have hset : Prod.mk x ⁻¹' ((fun p : X × EuclideanSpace ℝ (Fin q) ↦
+        (G p.1 + p.2, p.1)) ⁻¹' (A ×ˢ B)) = ∅ := by
+      ext z
+      simp only [mem_preimage, mem_prod, mem_empty_iff_false, hx, and_false]
+    rw [hset, measure_empty]
+
+/-- On a measurable rectangle, the joint law of `(G x + noise, x)` is the observation
+integral of the unnormalized Gaussian likelihood. -/
+private theorem gaussian_joint_eq_iteratedIntegral {X : Type*} [MeasurableSpace X]
+    {q : ℕ} (μ : Measure X) [IsProbabilityMeasure μ]
+    (G : X → EuclideanSpace ℝ (Fin q)) (hG : Measurable G)
+    {Γ : Matrix (Fin q) (Fin q) ℝ} (hΓ : Γ.PosDef)
+    {A : Set (EuclideanSpace ℝ (Fin q))} {B : Set X}
+    (hA : MeasurableSet A) (hB : MeasurableSet B) :
+    let joint := (μ.prod (multivariateGaussian 0 Γ)).map
+      (fun p : X × EuclideanSpace ℝ (Fin q) ↦ (G p.1 + p.2, p.1))
+    let Φ := fun y x ↦ gaussianObservationPotential Γ (y - G x)
+    joint (A ×ˢ B) =
+      ∫⁻ y in A, ∫⁻ x in B, ENNReal.ofReal (gaussianPDFFactor Γ) *
+        gibbsLikelihood (Φ y) x ∂μ ∂(volume : Measure (EuclideanSpace ℝ (Fin q))) := by
+  intro joint Φ
+  let c : ℝ≥0∞ := ENNReal.ofReal (gaussianPDFFactor Γ)
+  let f : X × EuclideanSpace ℝ (Fin q) → EuclideanSpace ℝ (Fin q) × X :=
+    fun p ↦ (G p.1 + p.2, p.1)
+  have hf : Measurable f := by
+    fun_prop
+  have hpre : MeasurableSet (f ⁻¹' (A ×ˢ B)) := hf (hA.prod hB)
+  have hslice (x : X) := gaussian_joint_fiber G hΓ f rfl hA B x
+  have hpdf (x : X) : (multivariateGaussian (G x) Γ) A =
+      ∫⁻ y in A, c * gibbsLikelihood (Φ y) x ∂volume := by
+    rw [multivariateGaussian_eq_withDensity hΓ (G x), withDensity_apply _ hA]
+    refine setLIntegral_congr_fun hA fun y _ ↦ ?_
+    rw [multivariateGaussianPDF_eq_factor_mul_gibbs hΓ (G x) y]
+    simp only [c, Φ, gibbsLikelihood]
+  have hbody : Measurable (fun p : X × EuclideanSpace ℝ (Fin q) ↦
+      c * gibbsLikelihood (Φ p.2) p.1) := by
+    have hgib : Measurable (fun p : X × EuclideanSpace ℝ (Fin q) ↦
+        gibbsLikelihood (Φ p.2) p.1) := by
+      unfold Φ gibbsLikelihood gaussianObservationPotential
+      fun_prop
+    exact hgib.const_mul c
+  have hswap :
+      ∫⁻ x in B, ∫⁻ y in A, c * gibbsLikelihood (Φ y) x ∂volume ∂μ =
+        ∫⁻ y in A, ∫⁻ x in B, c * gibbsLikelihood (Φ y) x ∂μ ∂volume := by
+    rw [← setLIntegral_prod (μ := μ)
+        (ν := (volume : Measure (EuclideanSpace ℝ (Fin q))))
+        (f := fun p ↦ c * gibbsLikelihood (Φ p.2) p.1)
+        ((hbody.aemeasurable
+          (μ := μ.prod (volume : Measure (EuclideanSpace ℝ (Fin q))))).restrict),
+      setLIntegral_prod_symm (μ := μ)
+        (ν := (volume : Measure (EuclideanSpace ℝ (Fin q))))
+        (f := fun p ↦ c * gibbsLikelihood (Φ p.2) p.1)
+        ((hbody.aemeasurable
+          (μ := μ.prod (volume : Measure (EuclideanSpace ℝ (Fin q))))).restrict)]
+  rw [Measure.map_apply hf (hA.prod hB), Measure.prod_apply hpre]
+  simp_rw [hslice]
+  rw [lintegral_indicator hB]
+  simp_rw [hpdf]
+  exact hswap
+
+/-- The posterior mass of a measurable set depends measurably on the observation. -/
+private theorem measurable_gaussian_posterior {X : Type*} [MeasurableSpace X] {q : ℕ}
+    (μ : Measure X) [IsProbabilityMeasure μ]
+    (G : X → EuclideanSpace ℝ (Fin q)) (hG : Measurable G)
+    (Γ : Matrix (Fin q) (Fin q) ℝ) {B : Set X} (hB : MeasurableSet B) :
+    let Φ := fun y x ↦ gaussianObservationPotential Γ (y - G x)
+    let π := fun y ↦ posteriorMeasure μ (Φ y)
+    Measurable (fun y ↦ π y B) := by
+  intro Φ π
+  have hgib : Measurable (fun p : X × EuclideanSpace ℝ (Fin q) ↦
+      gibbsLikelihood (Φ p.2) p.1) := by
+    unfold Φ gibbsLikelihood gaussianObservationPotential
+    fun_prop
+  have hZmeas : Measurable (fun y ↦ ∫⁻ x, gibbsLikelihood (Φ y) x ∂μ) :=
+    hgib.lintegral_prod_left'
+  have hBind : Measurable (fun p : X × EuclideanSpace ℝ (Fin q) ↦
+      (B ×ˢ Set.univ).indicator (fun q ↦ gibbsLikelihood (Φ q.2) q.1) p) :=
+    hgib.indicator (hB.prod MeasurableSet.univ)
+  have hBmeas : Measurable (fun y ↦ ∫⁻ x in B, gibbsLikelihood (Φ y) x ∂μ) := by
+    have hmem (x : X) (y : EuclideanSpace ℝ (Fin q)) :
+        (B ×ˢ Set.univ).indicator (fun q ↦ gibbsLikelihood (Φ q.2) q.1) (x, y) =
+          B.indicator (fun x ↦ gibbsLikelihood (Φ y) x) x := by
+      by_cases hx : x ∈ B
+      · simp [hx, indicator_of_mem, mem_prod]
+      · simp [hx, indicator_of_notMem, mem_prod]
+    simpa [hmem, lintegral_indicator hB] using hBind.lintegral_prod_left'
+  have hform : (fun y ↦ π y B) = fun y ↦ (∫⁻ x, gibbsLikelihood (Φ y) x ∂μ)⁻¹ *
+      ∫⁻ x in B, gibbsLikelihood (Φ y) x ∂μ := by
+    funext y
+    simp only [π]
+    rw [posteriorMeasure_def, smul_apply, smul_eq_mul, withDensity_apply _ hB]
+  rw [hform]
+  exact hZmeas.inv.mul hBmeas
+
+/-- The integrated Gaussian likelihood times the posterior mass is the restricted likelihood. -/
+private theorem gaussian_likelihood_mul_posterior {X : Type*} [MeasurableSpace X]
+    {q : ℕ} (μ : Measure X) [IsProbabilityMeasure μ]
+    (G : X → EuclideanSpace ℝ (Fin q)) (hG : Measurable G)
+    {Γ : Matrix (Fin q) (Fin q) ℝ} (hΓ : Γ.PosDef)
+    (y : EuclideanSpace ℝ (Fin q)) {B : Set X} (hB : MeasurableSet B) :
+    let Φ := fun x ↦ gaussianObservationPotential Γ (y - G x)
+    (∫⁻ x, ENNReal.ofReal (gaussianPDFFactor Γ) * gibbsLikelihood Φ x ∂μ) *
+        (posteriorMeasure μ Φ) B =
+      ∫⁻ x in B, ENNReal.ofReal (gaussianPDFFactor Γ) *
+        gibbsLikelihood Φ x ∂μ := by
+  intro Φ
+  let c : ℝ≥0∞ := ENNReal.ofReal (gaussianPDFFactor Γ)
+  have hc : ENNReal.ofReal (gaussianPDFFactor Γ) = c := rfl
+  rw [hc]
+  have hm : Measurable (fun x ↦ gibbsLikelihood Φ x) := by
+    unfold Φ gibbsLikelihood gaussianObservationPotential
+    fun_prop
+  have hbounds := gaussianObservation_normalizer_bounds μ G hG hΓ y
+  have hZne : (∫⁻ x, gibbsLikelihood Φ x ∂μ) ≠ 0 := by
+    simpa [Φ] using hbounds.1.ne'
+  have hZtop : (∫⁻ x, gibbsLikelihood Φ x ∂μ) ≠ ∞ := by
+    simpa [Φ] using ne_top_of_le_ne_top ENNReal.one_ne_top hbounds.2
+  let Z := ∫⁻ x, gibbsLikelihood Φ x ∂μ
+  let w := ∫⁻ x in B, gibbsLikelihood Φ x ∂μ
+  have hfull : ∫⁻ x, c * gibbsLikelihood Φ x ∂μ = c * Z :=
+    lintegral_const_mul c hm
+  have hset : ∫⁻ x in B, c * gibbsLikelihood Φ x ∂μ = c * w := by
+    have hind : B.indicator (fun x ↦ c * gibbsLikelihood Φ x) =
+        fun x ↦ c * B.indicator (fun x ↦ gibbsLikelihood Φ x) x := by
+      funext x
+      by_cases hx : x ∈ B
+      · simp only [indicator_of_mem hx]
+      · simp only [indicator_of_notMem hx, mul_zero]
+    rw [← lintegral_indicator hB, hind, lintegral_const_mul c (hm.indicator hB),
+      lintegral_indicator hB]
+  rw [posteriorMeasure_def, smul_apply, smul_eq_mul, withDensity_apply _ hB, hfull]
+  calc
+    (c * Z) * (Z⁻¹ * w) = c * (Z * (Z⁻¹ * w)) := by rw [mul_assoc]
+    _ = c * ((Z * Z⁻¹) * w) := by rw [mul_assoc]
+    _ = c * (1 * w) := by rw [ENNReal.mul_inv_cancel hZne hZtop]
+    _ = c * w := by rw [one_mul]
+    _ = ∫⁻ x in B, c * gibbsLikelihood Φ x ∂μ := hset.symm
+
 /-- **Gap 22.12.** With independent nondegenerate Gaussian noise, the normalized
 likelihood disintegrates the joint law of observation and state. -/
 theorem gaussian_posterior_disintegrates {X : Type*} [MeasurableSpace X]
@@ -132,7 +381,36 @@ theorem gaussian_posterior_disintegrates {X : Type*} [MeasurableSpace X]
       MeasurableSet A → MeasurableSet B →
       Measurable (fun y ↦ π y B) ∧
         joint (A ×ˢ B) = ∫⁻ y in A, π y B ∂(joint.map Prod.fst) := by
-  sorry
+  intro joint Φ π
+  refine ⟨fun y ↦ by simpa [Φ] using gaussianObservation_normalizer_bounds μ G hG hΓ y, ?_⟩
+  intro A B hA hB
+  let c : ℝ≥0∞ := ENNReal.ofReal (gaussianPDFFactor Γ)
+  have hrect : joint (A ×ˢ B) =
+      ∫⁻ y in A, ∫⁻ x in B, c * gibbsLikelihood (Φ y) x ∂μ ∂volume := by
+    simpa [joint, Φ, c] using gaussian_joint_eq_iteratedIntegral μ G hG hΓ hA hB
+  have hπmeas : Measurable (fun y ↦ π y B) := by
+    simpa [Φ, π] using measurable_gaussian_posterior μ G hG Γ hB
+  have hgib : Measurable (fun p : X × EuclideanSpace ℝ (Fin q) ↦
+      gibbsLikelihood (Φ p.2) p.1) := by
+    unfold Φ gibbsLikelihood gaussianObservationPotential
+    fun_prop
+  have hdens : Measurable (fun y ↦ ∫⁻ x, c * gibbsLikelihood (Φ y) x ∂μ) :=
+    (hgib.const_mul c).lintegral_prod_left'
+  have hmarg : joint.map Prod.fst =
+      volume.withDensity (fun y ↦ ∫⁻ x, c * gibbsLikelihood (Φ y) x ∂μ) := by
+    refine Measure.ext fun S hS ↦ ?_
+    rw [Measure.map_apply measurable_fst hS, withDensity_apply _ hS]
+    have hfst : Prod.fst ⁻¹' S = S ×ˢ (Set.univ : Set X) := by
+      ext p
+      simp
+    rw [hfst]
+    have huniv := gaussian_joint_eq_iteratedIntegral μ G hG hΓ hS MeasurableSet.univ
+    simpa [joint, Φ, c, setLIntegral_univ] using huniv
+  refine ⟨hπmeas, ?_⟩
+  rw [hmarg, setLIntegral_withDensity_eq_setLIntegral_mul _ hdens hπmeas hA, hrect]
+  refine setLIntegral_congr_fun hA fun y _ ↦ ?_
+  rw [Pi.mul_apply]
+  simpa [Φ, π, c] using (gaussian_likelihood_mul_posterior μ G hG hΓ y hB).symm
 
 /-- On a set where both arguments are at most `M`, the exponential difference satisfies
 the mean-value Lipschitz bound with constant `exp M`. -/
@@ -445,7 +723,8 @@ theorem hellingerSq_le_of_exponential_moment {X Y : Type*}
       (mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left
         (hmon (q := a / 2) (by dsimp [ε]; linarith) x) (hD (by norm_num))) (norm_nonneg _)))
     (fun x ↦ (hbound (p := (1 / 2 : ℝ)) (by norm_num) z hz x).trans
-      (mul_le_mul_of_nonneg_left (hmon (q := a / 2) (by dsimp [ε]; linarith) x) (Real.exp_nonneg _)))
+      (mul_le_mul_of_nonneg_left (hmon (q := a / 2) (by dsimp [ε]; linarith) x)
+        (Real.exp_nonneg _)))
   dsimp only [D] at h ⊢
   linarith only [h]
 
@@ -557,6 +836,273 @@ theorem exists_mapEstimator_compactEmbedding {E X : Type*}
     exists_subseq_mapEstimator_minimizing J hJ Φ hΦ w hcoer hmin hw
   exact ⟨φ, z, hφ, hz, hzmin.trans hy.symm⟩
 
+open TauCeti.Probability
+
+/-- A congruent copy `M C Mᵀ` of a positive semidefinite matrix stays positive semidefinite. -/
+private theorem posSemidef_mul_mul_transpose {n : ℕ} {M C : Matrix (Fin n) (Fin n) ℝ}
+    (hC : C.PosSemidef) : (M * C * Mᵀ).PosSemidef := by
+  simpa [Matrix.conjTranspose_eq_transpose_of_trivial] using hC.mul_mul_conjTranspose_same M
+
+/-- Process noise makes the predicted covariance positive definite, even if `C` is singular. -/
+private theorem posDef_mul_transpose_add {n : ℕ} {M C Q : Matrix (Fin n) (Fin n) ℝ}
+    (hC : C.PosSemidef) (hQ : Q.PosDef) : (M * C * Mᵀ + Q).PosDef :=
+  PosDef.posSemidef_add (posSemidef_mul_mul_transpose hC) hQ
+
+/-- The information matrix `S⁻¹ + Hᵀ Γ⁻¹ H` is positive definite. -/
+private theorem posDef_inv_add_observation {n p : ℕ} {S : Matrix (Fin n) (Fin n) ℝ}
+    (hS : S.PosDef) {Γ : Matrix (Fin p) (Fin p) ℝ} (hΓ : Γ.PosDef)
+    (H : Matrix (Fin p) (Fin n) ℝ) : (S⁻¹ + Hᵀ * Γ⁻¹ * H).PosDef := by
+  refine hS.inv.add_posSemidef ?_
+  simpa [Matrix.conjTranspose_eq_transpose_of_trivial] using
+    hΓ.inv.posSemidef.conjTranspose_mul_mul_same H
+
+/-- The law of `M x + z` for independent `x ~ N(m, C)` and `z ~ N(0, Q)` is
+`N(M m, M C Mᵀ + Q)`. The prior covariance may be singular. -/
+private theorem map_prod_add_eq_multivariateGaussian {n : ℕ} (M : Matrix (Fin n) (Fin n) ℝ)
+    {C Q : Matrix (Fin n) (Fin n) ℝ} (hC : C.PosSemidef) (hQ : Q.PosSemidef)
+    (m : EuclideanSpace ℝ (Fin n)) :
+    ((multivariateGaussian m C).prod (multivariateGaussian 0 Q)).map
+        (fun p ↦ M.toEuclideanLin p.1 + p.2) =
+      multivariateGaussian (M.toEuclideanLin m) (M * C * Mᵀ + Q) := by
+  have hMC : (M * C * Mᵀ).PosSemidef := posSemidef_mul_mul_transpose hC
+  have hzero : (fun x : EuclideanSpace ℝ (Fin n) ↦ M.toEuclideanLin x + 0) =
+      fun x ↦ M.toEuclideanLin x := by
+    funext x
+    rw [add_zero]
+  have hpush : (multivariateGaussian m C).map (fun x ↦ M.toEuclideanLin x) =
+      multivariateGaussian (M.toEuclideanLin m) (M * C * Mᵀ) := by
+    rw [← hzero, map_affine_multivariateGaussian m hC M 0]
+    simp only [add_zero]
+  have hadd : ((multivariateGaussian m C).prod (multivariateGaussian 0 Q)).map
+      (fun p ↦ M.toEuclideanLin p.1 + p.2) =
+      (multivariateGaussian m C).map (fun x ↦ M.toEuclideanLin x) ∗
+        (multivariateGaussian 0 Q).map (fun z ↦ z) := by
+    rw [Measure.conv, Measure.map_prod_map _ _ (by fun_prop) (by fun_prop),
+      Measure.map_map (by fun_prop) (by fun_prop)]
+    rfl
+  rw [hadd, Measure.map_id', hpush, multivariateGaussian_conv_multivariateGaussian _ _ hMC hQ,
+    add_zero]
+
+/-- A real symmetric quadratic form expands by polarization. -/
+private theorem inner_sub_toEuclideanLin_sub {ι : Type*} [Fintype ι] [DecidableEq ι]
+    {A : Matrix ι ι ℝ} (hA : A.IsHermitian) (x m : EuclideanSpace ℝ ι) :
+    inner ℝ (x - m) (A.toEuclideanLin (x - m)) =
+      inner ℝ x (A.toEuclideanLin x) - 2 * inner ℝ x (A.toEuclideanLin m) +
+        inner ℝ m (A.toEuclideanLin m) := by
+  have hsym (u v : EuclideanSpace ℝ ι) :
+      inner ℝ u (A.toEuclideanLin v) = inner ℝ (A.toEuclideanLin u) v := by
+    rw [← LinearMap.adjoint_inner_right, ← Matrix.toEuclideanLin_conjTranspose_eq_adjoint, hA.eq]
+  rw [(A.toEuclideanLin).map_sub, inner_sub_left, inner_sub_right, inner_sub_right, hsym m x,
+    real_inner_comm x (A.toEuclideanLin m)]
+  ring
+
+/-- A Hermitian form tested on `B x` against `y` is the transposed congruence tested on `x`. -/
+private theorem inner_hermitian_toEuclideanLin_comp {n p : ℕ}
+    {A : Matrix (Fin p) (Fin p) ℝ} (hA : A.IsHermitian) (B : Matrix (Fin p) (Fin n) ℝ)
+    (y : EuclideanSpace ℝ (Fin p)) (x : EuclideanSpace ℝ (Fin n)) :
+    inner ℝ y (A.toEuclideanLin (B.toEuclideanLin x)) =
+      inner ℝ x ((Bᵀ * A).toEuclideanLin y) := by
+  have hsym (u v : EuclideanSpace ℝ (Fin p)) :
+      inner ℝ u (A.toEuclideanLin v) = inner ℝ (A.toEuclideanLin u) v := by
+    rw [← LinearMap.adjoint_inner_right, ← Matrix.toEuclideanLin_conjTranspose_eq_adjoint, hA.eq]
+  rw [hsym, ← LinearMap.adjoint_inner_left, ← Matrix.toEuclideanLin_conjTranspose_eq_adjoint,
+    real_inner_comm x (B.conjTranspose.toEuclideanLin (A.toEuclideanLin y)),
+    ← LinearMap.comp_apply, ← Matrix.toLpLin_mul_same, Matrix.conjTranspose_eq_transpose_of_trivial]
+
+/-- The quadratic form of `A` at `H x` is the quadratic form of `Hᵀ A H`. -/
+private theorem inner_toEuclideanLin_congruence {n p : ℕ} (H : Matrix (Fin p) (Fin n) ℝ)
+    (A : Matrix (Fin p) (Fin p) ℝ) (x : EuclideanSpace ℝ (Fin n)) :
+    inner ℝ (H.toEuclideanLin x) (A.toEuclideanLin (H.toEuclideanLin x)) =
+      inner ℝ x ((Hᵀ * A * H).toEuclideanLin x) := by
+  simpa [Matrix.conjTranspose_eq_transpose_of_trivial] using
+    Matrix.inner_toEuclideanLin_toEuclideanLin H A x
+
+/-- For positive reals, the ratio of the reciprocal square roots is the square root of the
+reciprocal ratio. -/
+private theorem rpow_neg_half_div_rpow_neg_half {a b : ℝ} (ha : 0 < a) (hb : 0 < b) :
+    a ^ (-(1 : ℝ) / 2) / b ^ (-(1 : ℝ) / 2) = (b / a) ^ ((1 : ℝ) / 2) := by
+  have hexp : -(1 : ℝ) / 2 = -((1 : ℝ) / 2) := by ring
+  rw [hexp, Real.rpow_neg ha.le, Real.rpow_neg hb.le, inv_div_inv, ← Real.div_rpow hb.le ha.le]
+
+/-- Completing the square in the Kalman information form. The prior quadratic form plus the
+Gaussian observation form differs from the posterior quadratic form by a constant. -/
+private theorem kalman_information_quadratic {n p : ℕ} {S : Matrix (Fin n) (Fin n) ℝ}
+    (hS : S.PosDef) {Γ : Matrix (Fin p) (Fin p) ℝ} (hΓ : Γ.PosDef)
+    (H : Matrix (Fin p) (Fin n) ℝ) (mhat : EuclideanSpace ℝ (Fin n))
+    (y : EuclideanSpace ℝ (Fin p)) (x : EuclideanSpace ℝ (Fin n)) :
+    inner ℝ (x - mhat) ((S⁻¹).toEuclideanLin (x - mhat)) +
+        inner ℝ (y - H.toEuclideanLin x)
+          ((Γ⁻¹).toEuclideanLin (y - H.toEuclideanLin x)) =
+      inner ℝ (x - (S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+          ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y))
+        ((S⁻¹ + Hᵀ * Γ⁻¹ * H).toEuclideanLin
+          (x - (S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+            ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y))) +
+        (inner ℝ mhat ((S⁻¹).toEuclideanLin mhat) + inner ℝ y ((Γ⁻¹).toEuclideanLin y) -
+          inner ℝ ((S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+            ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y))
+            ((S⁻¹ + Hᵀ * Γ⁻¹ * H).toEuclideanLin
+              ((S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+                ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y)))) := by
+  let P := S⁻¹ + Hᵀ * Γ⁻¹ * H
+  have hP : P.PosDef := posDef_inv_add_observation hS hΓ H
+  let v := (S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y
+  let mnew := P⁻¹.toEuclideanLin v
+  have hdet : IsUnit P.det := P.isUnit_iff_isUnit_det.mp hP.isUnit
+  have hPm : P.toEuclideanLin mnew = v := by
+    unfold mnew
+    rw [← LinearMap.comp_apply, ← Matrix.toLpLin_mul_same, mul_nonsing_inv _ hdet,
+      Matrix.toLpLin_one, LinearMap.id_apply]
+  have hPmap : P.toEuclideanLin =
+      (S⁻¹).toEuclideanLin + (Hᵀ * Γ⁻¹ * H).toEuclideanLin := by
+    unfold P
+    rw [map_add]
+  have hqS := inner_sub_toEuclideanLin_sub hS.inv.isHermitian x mhat
+  have hqO := inner_sub_toEuclideanLin_sub hΓ.inv.isHermitian y (H.toEuclideanLin x)
+  have hqP := inner_sub_toEuclideanLin_sub hP.isHermitian x mnew
+  have hcross := inner_hermitian_toEuclideanLin_comp hΓ.inv.isHermitian H y x
+  have hcong := inner_toEuclideanLin_congruence H Γ⁻¹ x
+  have hxsplit : inner ℝ x v = inner ℝ x ((S⁻¹).toEuclideanLin mhat) +
+      inner ℝ x ((Hᵀ * Γ⁻¹).toEuclideanLin y) := by
+    unfold v
+    rw [inner_add_right]
+  have hPx : inner ℝ x (P.toEuclideanLin x) =
+      inner ℝ x ((S⁻¹).toEuclideanLin x) +
+        inner ℝ x ((Hᵀ * Γ⁻¹ * H).toEuclideanLin x) := by
+    rw [hPmap, LinearMap.add_apply, inner_add_right]
+  have hL : inner ℝ (x - mhat) ((S⁻¹).toEuclideanLin (x - mhat)) +
+      inner ℝ (y - H.toEuclideanLin x)
+        ((Γ⁻¹).toEuclideanLin (y - H.toEuclideanLin x)) =
+      inner ℝ x (P.toEuclideanLin x) - 2 * inner ℝ x v +
+        inner ℝ mhat ((S⁻¹).toEuclideanLin mhat) +
+          inner ℝ y ((Γ⁻¹).toEuclideanLin y) := by
+    rw [hqS, hqO, hcross, hcong, hPx, hxsplit]
+    ring
+  have hR : inner ℝ (x - mnew) (P.toEuclideanLin (x - mnew)) +
+      (inner ℝ mhat ((S⁻¹).toEuclideanLin mhat) + inner ℝ y ((Γ⁻¹).toEuclideanLin y) -
+        inner ℝ mnew (P.toEuclideanLin mnew)) =
+      inner ℝ x (P.toEuclideanLin x) - 2 * inner ℝ x v +
+        inner ℝ mhat ((S⁻¹).toEuclideanLin mhat) +
+          inner ℝ y ((Γ⁻¹).toEuclideanLin y) := by
+    rw [hqP, hPm]
+    ring
+  exact hL.trans hR.symm
+
+/-- Reweighting a nondegenerate Gaussian density by a Gaussian observation multiplies it by a
+positive constant independent of the state and produces the information-form posterior density. -/
+private theorem exists_kalman_density_factor {n p : ℕ} {S : Matrix (Fin n) (Fin n) ℝ}
+    (hS : S.PosDef) {Γ : Matrix (Fin p) (Fin p) ℝ} (hΓ : Γ.PosDef)
+    (H : Matrix (Fin p) (Fin n) ℝ) (mhat : EuclideanSpace ℝ (Fin n))
+    (y : EuclideanSpace ℝ (Fin p)) :
+    ∃ K : ℝ, 0 < K ∧ ∀ x : EuclideanSpace ℝ (Fin n),
+      multivariateGaussianPDF mhat S x * ENNReal.ofReal (Real.exp
+        (-gaussianObservationPotential Γ (y - H.toEuclideanLin x))) =
+        ENNReal.ofReal K * multivariateGaussianPDF
+          ((S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+            ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y))
+          (S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹ x := by
+  let P := S⁻¹ + Hᵀ * Γ⁻¹ * H
+  have hP : P.PosDef := posDef_inv_add_observation hS hΓ H
+  let _ := hP.isUnit.invertible
+  let mnew := P⁻¹.toEuclideanLin ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y)
+  have hCnew : P⁻¹.PosDef := hP.inv
+  have hprec : (P⁻¹)⁻¹ = P := inv_inv_of_invertible P
+  let c := inner ℝ mhat ((S⁻¹).toEuclideanLin mhat) + inner ℝ y ((Γ⁻¹).toEuclideanLin y) -
+    inner ℝ mnew (P.toEuclideanLin mnew)
+  let K := (P⁻¹.det / S.det) ^ ((1 : ℝ) / 2) * Real.exp (-c / 2)
+  have hK : 0 < K := by
+    dsimp only [K]
+    exact mul_pos (Real.rpow_pos_of_pos (div_pos hCnew.det_pos hS.det_pos) _) (Real.exp_pos _)
+  refine ⟨K, hK, fun x ↦ ?_⟩
+  have hquad := kalman_information_quadratic hS hΓ H mhat y x
+  have hprior := congrFun (multivariateGaussianPDFReal_def mhat S) x
+  have hpost := congrFun (multivariateGaussianPDFReal_def mnew P⁻¹) x
+  rw [hprec] at hpost
+  have hΦ : gaussianObservationPotential Γ (y - H.toEuclideanLin x) =
+      inner ℝ (y - H.toEuclideanLin x)
+        ((Γ⁻¹).toEuclideanLin (y - H.toEuclideanLin x)) / 2 := rfl
+  let pref := (2 * Real.pi) ^ (-(Fintype.card (Fin n) : ℝ) / 2)
+  let aS := S.det ^ (-(1 : ℝ) / 2)
+  let aC := P⁻¹.det ^ (-(1 : ℝ) / 2)
+  let qS := inner ℝ (x - mhat) ((S⁻¹).toEuclideanLin (x - mhat))
+  let qO := inner ℝ (y - H.toEuclideanLin x)
+    ((Γ⁻¹).toEuclideanLin (y - H.toEuclideanLin x))
+  let qP := inner ℝ (x - mnew) (P.toEuclideanLin (x - mnew))
+  have hsum : qS + qO = qP + c := hquad
+  have hexp : Real.exp (-qS / 2) * Real.exp (-(qO / 2)) =
+      Real.exp (-qP / 2) * Real.exp (-c / 2) := by
+    have hneg : -(qO / 2) = -qO / 2 := by ring
+    rw [hneg, ← Real.exp_add, ← Real.exp_add]
+    have harg : -qS / 2 + -qO / 2 = -qP / 2 + -c / 2 := by
+      calc
+        -qS / 2 + -qO / 2 = -(qS + qO) / 2 := by ring
+        _ = -(qP + c) / 2 := by rw [hsum]
+        _ = -qP / 2 + -c / 2 := by ring
+    rw [harg]
+  have hratio : aS / aC = (P⁻¹.det / S.det) ^ ((1 : ℝ) / 2) := by
+    dsimp only [aS, aC]
+    exact rpow_neg_half_div_rpow_neg_half hS.det_pos hCnew.det_pos
+  have hreal : multivariateGaussianPDFReal mhat S x *
+      Real.exp (-gaussianObservationPotential Γ (y - H.toEuclideanLin x)) =
+      K * multivariateGaussianPDFReal mnew P⁻¹ x := by
+    rw [hprior, hpost, hΦ]
+    dsimp only [pref, aS, aC, qS, qO, qP, K]
+    have haCne : aC ≠ 0 := (Real.rpow_pos_of_pos hCnew.det_pos _).ne'
+    calc
+      pref * aS * Real.exp (-qS / 2) * Real.exp (-(qO / 2)) =
+          pref * aS * (Real.exp (-qS / 2) * Real.exp (-(qO / 2))) := by ring
+      _ = pref * aS * (Real.exp (-qP / 2) * Real.exp (-c / 2)) := by rw [hexp]
+      _ = (pref * aC * Real.exp (-qP / 2)) * ((aS / aC) * Real.exp (-c / 2)) := by
+        field_simp [haCne]
+      _ = _ := by rw [hratio]; ring
+  rw [multivariateGaussianPDF_def, multivariateGaussianPDF_def,
+    ← ENNReal.ofReal_mul (multivariateGaussianPDFReal_nonneg _ _ _), hreal,
+    ENNReal.ofReal_mul (le_of_lt hK)]
+
+/-- The normalized reweighting of a nondegenerate Gaussian by a Gaussian observation potential
+is the information-form Gaussian posterior. -/
+private theorem posteriorMeasure_multivariateGaussian_eq {n p : ℕ}
+    {S : Matrix (Fin n) (Fin n) ℝ} (hS : S.PosDef) {Γ : Matrix (Fin p) (Fin p) ℝ}
+    (hΓ : Γ.PosDef) (H : Matrix (Fin p) (Fin n) ℝ) (mhat : EuclideanSpace ℝ (Fin n))
+    (y : EuclideanSpace ℝ (Fin p)) :
+    posteriorMeasure (multivariateGaussian mhat S)
+        (fun x ↦ gaussianObservationPotential Γ (y - H.toEuclideanLin x)) =
+      multivariateGaussian
+        ((S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹.toEuclideanLin
+          ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y))
+        (S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹ := by
+  obtain ⟨K, hK, hpoint⟩ := exists_kalman_density_factor hS hΓ H mhat y
+  let Cnew := (S⁻¹ + Hᵀ * Γ⁻¹ * H)⁻¹
+  let mnew := Cnew.toEuclideanLin
+    ((S⁻¹).toEuclideanLin mhat + (Hᵀ * Γ⁻¹).toEuclideanLin y)
+  let Φ := fun x ↦ gaussianObservationPotential Γ (y - H.toEuclideanLin x)
+  have hpdf : Measurable (multivariateGaussianPDF mhat S) := measurable_multivariateGaussianPDF _ _
+  have hpdfC : Measurable (multivariateGaussianPDF mnew Cnew) :=
+    measurable_multivariateGaussianPDF _ _
+  have hg : Measurable (gibbsLikelihood Φ) := by
+    have hΦ : Measurable Φ := by
+      unfold Φ gaussianObservationPotential
+      fun_prop
+    unfold gibbsLikelihood
+    simpa only [Pi.neg_apply] using hΦ.neg.exp.ennreal_ofReal
+  have hμ : multivariateGaussian mhat S =
+      volume.withDensity (multivariateGaussianPDF mhat S) :=
+    multivariateGaussian_eq_withDensity hS mhat
+  have hfun : multivariateGaussianPDF mhat S * gibbsLikelihood Φ =
+      ENNReal.ofReal K • multivariateGaussianPDF mnew Cnew := by
+    funext x
+    rw [Pi.mul_apply, Pi.smul_apply, smul_eq_mul, gibbsLikelihood_def]
+    exact hpoint x
+  have hwith : (multivariateGaussian mhat S).withDensity (gibbsLikelihood Φ) =
+      ENNReal.ofReal K • multivariateGaussian mnew Cnew := by
+    rw [hμ, ← withDensity_mul _ hpdf hg, hfun, withDensity_smul _ hpdfC,
+      ← multivariateGaussian_eq_withDensity (posDef_inv_add_observation hS hΓ H).inv mnew]
+  have hZ : ∫⁻ x, gibbsLikelihood Φ x ∂multivariateGaussian mhat S = ENNReal.ofReal K := by
+    rw [← setLIntegral_univ, ← withDensity_apply _ MeasurableSet.univ, hwith, smul_apply,
+      measure_univ, smul_eq_mul, mul_one]
+  rw [posteriorMeasure_def, hZ, hwith, smul_smul, ENNReal.inv_mul_cancel
+    (ENNReal.ofReal_pos.mpr hK).ne' ENNReal.ofReal_ne_top, one_smul]
+
 /-- **Gap 22.15.** One prediction and observation step of the Kalman recursion,
 including the posterior mean and covariance in information form. The prior covariance
 may be singular: the process noise covariance `Q` makes the predicted covariance definite. -/
@@ -575,6 +1121,15 @@ theorem kalman_posterior_eq_gaussian {n p : ℕ}
     Cnew.PosDef ∧
     posteriorMeasure μ (fun x ↦ gaussianObservationPotential Γ (y - H.toEuclideanLin x)) =
       multivariateGaussian mnew Cnew := by
-  sorry
+  intro pred μ Ĉ Cnew mnew
+  have hμ : μ = multivariateGaussian (M.toEuclideanLin m) Ĉ := by
+    simpa [pred, μ, Ĉ] using map_prod_add_eq_multivariateGaussian M hC hQ.posSemidef m
+  have hĈ : Ĉ.PosDef := by
+    simpa [Ĉ] using posDef_mul_transpose_add hC hQ
+  refine ⟨hμ, ?_, ?_⟩
+  · simpa [Cnew, Ĉ] using (posDef_inv_add_observation hĈ hΓ H).inv
+  · rw [hμ]
+    simpa [Ĉ, Cnew, mnew] using
+      posteriorMeasure_multivariateGaussian_eq hĈ hΓ H (M.toEuclideanLin m) y
 
 end NASC

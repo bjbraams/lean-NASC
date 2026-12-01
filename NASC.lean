@@ -10,6 +10,7 @@ public import NASC.FloatingPoint.RoundingError
 public import NASC.Conditioning
 public import NASC.DirectMethods
 public import NASC.EigenvalueMethods
+public import NASC.EigenvalueMethods.Hessenberg
 public import NASC.IterativeMethods
 public import NASC.IterativeMethods.Krylov
 public import NASC.MatrixFunctions
@@ -24,12 +25,15 @@ public import NASC.Quadrature
 public import NASC.DiscreteFourier
 public import NASC.SparseRecovery
 public import NASC.InitialValueProblems
+public import NASC.InitialValueProblems.Order
 public import NASC.StiffAndGeometric
 public import NASC.FiniteDifferences
 public import NASC.ViscositySolutions
 public import NASC.ConservationLaws
+public import NASC.ConservationLaws.Rarefaction
 public import NASC.Galerkin
 public import NASC.FiniteElements
+public import NASC.FiniteElements.QuasiInterpolator
 public import NASC.TimeDependentGalerkin
 public import NASC.VariationalEigenproblems
 public import NASC.Multilevel

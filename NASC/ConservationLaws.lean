@@ -30,7 +30,7 @@ measure, Fubini theorem, and improper fundamental theorem of calculus.
 
 * `NASC.isWeakConservationLaw_singleJump_iff` (Rankine–Hugoniot),
   `NASC.exists_scalarEntropySolution_and_contraction` (Kružkov),
-  `NASC.isScalarEntropySolution_rarefaction`, `NASC.isScalarEntropySolution_riemann_shock`.
+  `NASC.ConservationLaws.Rarefaction`, `NASC.isScalarEntropySolution_riemann_shock`.
 * `NASC.isWeakConservationLaw_of_finiteVolume_limit` (Lax–Wendroff),
   `NASC.monotoneUpdate_entropy_inequality`, `NASC.exists_int_eq_of_positive_stencil_secondMoment`,
   `NASC.upwind_L1_error_le_sqrt_mesh`, `NASC.tadmor_cell_entropy_le`.
@@ -396,17 +396,6 @@ theorem exists_scalarEntropySolution_and_contraction (f u₀ : ℝ → ℝ) (hf 
       ∀ v₀ v, Measurable v₀ → IsScalarEntropySolution f v₀ v → ∀ t ≥ 0,
         (∫⁻ x : ℝ, ENNReal.ofReal |u t x - v t x|) ≤
           ∫⁻ x : ℝ, ENNReal.ofReal |u₀ x - v₀ x| := by
-  sorry
-
-/-- **Gap 17.4.** The rarefaction fan for a strictly convex flux uses the
-inverse derivative between the two characteristic edge speeds. -/
-theorem isScalarEntropySolution_rarefaction {f : ℝ → ℝ} (hf : ContDiff ℝ 2 f)
-    (hcv : StrictMono (deriv f)) {l r : ℝ} (hlr : l < r) :
-    let init := fun x : ℝ ↦ if x < 0 then l else r
-    let fan := fun t x : ℝ ↦
-      if t ≤ 0 then init x else if x / t ≤ deriv f l then l
-      else if deriv f r ≤ x / t then r else Function.invFun (deriv f) (x / t)
-    IsScalarEntropySolution f init fan := by
   sorry
 
 /-- The absolute difference of two spatial steps is constant on the interval

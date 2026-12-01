@@ -1526,8 +1526,8 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   Pitfall: the sign $s$ must be chosen before the hypothesis
   $\|v-sq_J\|\le\varepsilon$; quantify over both signs or fix $s=1$ by
   replacing $q_J$ with $sq_J$. Statable at the pins. NASC:
-  `NASC.exists_norm_rayleighQuotientStep_sub_le_cube` (EigenvalueMethods.lean)
-  states (iii), `sorry`.
+  `NASC.exists_norm_rayleighQuotientStep_sub_le_cube` (`NASC/EigenvalueMethods.lean`)
+  proves (iii).
 
 ### The QR algorithm
 
@@ -1643,9 +1643,10 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   the QR factorization of a singular $H-kI$ is not unique, so (iv) holds for
   every QR factorization only when stated for all of them. Statable at the
   pins except (vi), which needs the tridiagonal QR convergence argument
-  (Parlett's proof). NASC: `NASC.exists_unitary_conjTranspose_mul_upperHessenberg` states (i)
-  without the Hermitian part, over `RCLike 𝕜` and with a prescribed unit first column `Q e₀ = q`,
-  and `NASC.IsUnreducedHessenberg.shifted_qr_step` proves (ii)–(iii) (EigenvalueMethods.lean).
+  (Parlett's proof). NASC: `NASC.exists_unitary_conjTranspose_mul_upperHessenberg` proves (i)
+  without the Hermitian part, over `RCLike 𝕜` and with a prescribed unit first column `Q e₀ = q`
+  (`NASC/EigenvalueMethods/Hessenberg.lean`), and `NASC.IsUnreducedHessenberg.shifted_qr_step`
+  proves (ii)–(iii) (`NASC/EigenvalueMethods.lean`).
 
 * **4.9. Implicit Q theorem.** Let $A\in\mathbb C^{n\times n}$, let
   $Q=[q_1,\dots,q_n]$ and $U=[u_1,\dots,u_n]$ be unitary, and suppose that
@@ -1803,9 +1804,9 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   $J$; (ii) equal singular values; (iii) $J^*J$ Hermitian tridiagonal; (iv)
   assembly of the SVD; (v) the Golub–Reinsch step, which depends on 4.8 and
   4.9. Hypothesis: `n ≤ m`. Statable at the pins. NASC:
-  `NASC.exists_unitary_conjTranspose_mul_bidiagonal` (EigenvalueMethods.lean) states (i)–(ii) for
-  any shape (`Fin m × Fin (n + 1)`), with a prescribed unit first column `V e₀ = v` and
-  nonnegative real diagonal and superdiagonal (the Golub–Kahan form), `sorry`.
+  `NASC.exists_unitary_conjTranspose_mul_bidiagonal` (`NASC/EigenvalueMethods/Hessenberg.lean`)
+  proves (i)–(ii) for any shape (`Fin m × Fin (n + 1)`), with a prescribed unit first column
+  `V e₀ = v` and nonnegative real diagonal and superdiagonal (the Golub–Kahan form).
 
 ### Nonlinear eigenvalue problems
 
@@ -5513,7 +5514,7 @@ $\eta_{j,k}(x)=2^{j/2}\eta(2^jx-k)$ for $j,k\in\mathbb Z$.
   the same for the system started at level $j_0$. Pitfalls: the refinement equation holds only
   almost everywhere; the factor $2^{j/2}$ must be built into `dilate`, unlike
   `NASC.scaleTranslate`, which omits it. Statable at the pins; no dependency. NASC:
-  `NASC.exists_finite_refinementMask` (sorry) is (i), with the orthonormality of translates and
+  `NASC.exists_finite_refinementMask` (`NASC/Wavelets.lean`), proved, is (i), with the orthonormality of translates and
   the inclusion $V_0\subseteq V_1$ as hypotheses on a function `φ : ℝ → ℝ`; (ii)–(iv) have no
   declaration.
 
@@ -6835,8 +6836,8 @@ boundary value problems are in Section 16.
   order conditions differ from order five on. Statable at the pins; the elementary
   differential expansion of the exact flow (Butcher series of the solution) is missing
   infrastructure. Depends on 14.5. NASC: `NASC.RungeKuttaTableau.hasAutonomousOrder_iff_treeWeight`
-  (`NASC/InitialValueProblems.lean`) states (i) for autonomous order with ordered trees
-  `NASC.RungeKuttaTree`, `sorry`; (ii) is not stated.
+  (`NASC/InitialValueProblems/Order.lean`) proves (i) for autonomous order with ordered trees
+  `NASC.RungeKuttaTree`; (ii) is not stated.
 
 * **14.7. Butcher barriers.** Let an explicit $s$-stage Runge–Kutta method
   have order $p$. Then $p\le s$. If $p\ge5$, then $s\ge p+1$. If $p\ge7$, then
@@ -7908,7 +7909,7 @@ entrywise.
   further infrastructure because they are part of $F$ on $\bar\Omega$. The open roadmap PR #2801
   (HamiltonJacobiAndConservationLaws, Layer 4) owns first-order viscosity solutions, not this scheme
   theorem. NASC: `NASC.exists_uniformLimit_of_monotoneScheme` (`NASC/ViscositySolutions.lean`)
-  states (i)–(ii) for continuous degenerate elliptic `F`, `sorry`.
+  proves (i)–(ii) for continuous degenerate elliptic `F`.
 
 ## 17. Hyperbolic conservation laws and finite volume methods
 
@@ -8032,7 +8033,8 @@ von Neumann analysis, is in section 16.
   identification with the entropy solution. Statable at the pins. The open roadmap PR #2801, section
   5.4, owns this for uniformly convex $f$. NASC:
   `NASC.isScalarEntropySolution_riemann_shock` (`NASC/ConservationLaws.lean`)
-  proves (i) for convex $f$. `NASC.isScalarEntropySolution_rarefaction` gives (ii) and is admitted.
+  proves (i) for convex $f$. `NASC.isScalarEntropySolution_rarefaction`
+  (`NASC/ConservationLaws/Rarefaction.lean`) proves (ii).
 
 ### Conservative schemes
 
@@ -8621,9 +8623,9 @@ section 21.
   quasi-uniformity $h_K\le Ch_{K'}$ for cells sharing a vertex (EG I, Proposition 11.6, p. 125); for
   $d=1$ Proposition 11.6 is false (cells $[0,1]$, $[1,1+\varepsilon]$) but the operator is then
   nodal interpolation, which is local. Depends on 18.9 and 18.10. NASC:
-  `NASC.exists_uniform_interval_quasiInterpolator` (`NASC/FiniteElements.lean`) states the
-  one-dimensional uniform-mesh $\mathbb P_1$ case with explicit cell moments, $H^1$ stability and
-  the $L^2$ estimate, `sorry`.
+  `NASC.exists_uniform_interval_quasiInterpolator`
+  (`NASC/FiniteElements/QuasiInterpolator.lean`) proves the one-dimensional uniform-mesh
+  $\mathbb P_1$ case with explicit cell moments, $H^1$ stability and the $L^2$ estimate.
 
 * **18.12. Inverse estimates.** Let $P_K$ be the local polynomial space.
   There is $C$ such that for integers $0\le m\le l$, all
@@ -9076,7 +9078,7 @@ spatial accuracy.
   for $q\ge2$. Pitfall: $|w|_s$ is infinite off $\mathcal D(A^{s/2})$, so the
   norms in (iii)–(iv) take values in $\mathbb R_{\ge0}\cup\{\infty\}$. NASC:
   `IsDGHeatStep` and `exists_dgHeatStep_error_le_pow`
-  (TimeDependentGalerkin.lean), sorry; they state only the scalar step on
+  (`NASC/TimeDependentGalerkin.lean`), proved; they state only the scalar step on
   $[0,1]$ for $z\in[0,1]$, with local error $O(z^{2q})$, the ingredient behind
   (iv).
 
@@ -10286,7 +10288,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   $\partial D$; the Bochner integral is $0$ when not integrable, so
   integrability against the surface measure must be proved first. NASC:
   `circleSingleLayer` and `exists_circleSingleLayer_normal_jump`
-  (BoundaryElements.lean), sorry; they state the radial jump of the single
+  (`NASC/BoundaryElements.lean`), proved; they state the radial jump of the single
   layer on a circle, a special case of (iii).
 
 * **21.13. Mapping properties on Lipschitz boundaries.** Let
@@ -10811,7 +10813,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   when $\Gamma$ is not positive semidefinite, so $\Gamma$ positive definite is a hypothesis.
   Statable at the pins. NASC: `NASC.gibbsLikelihood`, `NASC.posteriorMeasure`,
   `NASC.gaussianObservationPotential` and `NASC.gaussian_posterior_disintegrates`
-  (`NASC/BayesianInverseProblems.lean`), sorry; Gaussian noise only, with (i), (iii) and (iv).
+  (`NASC/BayesianInverseProblems.lean`), proved for Gaussian noise, with (i), (iii) and (iv).
 
 * **22.13. Well-posedness of the posterior.** Let $H$ be a separable Hilbert
   space, $\mu_0$ a Gaussian measure on $H$, $X\subset H$ a separable Banach
@@ -10933,7 +10935,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   the formulas mean anything; the first observation here is $y_1$, while the KalmanFiltering
   roadmap's §3.1 puts it at time $0$. TauCeti main adds `Matrix.kalmanGain`,
   `Matrix.measurementUpdate` and `Matrix.riccatiMap`, not at the pin. Statable at the pins. NASC:
-  `NASC.kalman_posterior_eq_gaussian` (`NASC/BayesianInverseProblems.lean`), sorry; one prediction
+  `NASC.kalman_posterior_eq_gaussian` (`NASC/BayesianInverseProblems.lean`), proved; one prediction
   and update step in information form, with positive semidefinite $C$, stated as a reweighting of
   the predicted law; the recursion, (i) over many steps and (iv) are missing.
 
@@ -11972,9 +11974,9 @@ approximation in section 6.
   element of `MeasureTheory.Lp`. Statable at the pins. The StochasticCalculus roadmap, §8.1, owns
   the Cameron–Martin space of a Gaussian measure on a Banach space. NASC:
   `NASC.IsGaussian.covariance_trace_eq` (`NASC/GaussianApproximation.lean`) proves (i).
-  `NASC.IsGaussian.shift_equivalent_iff_squareRoot_range` and
-  `NASC.existsUnique_gaussian_of_summable_spectrum` are admitted. They state (v) with the singular
-  alternative and (ii) for a diagonal covariance. (iv) and (vi) have no NASC statement.
+  `NASC.existsUnique_gaussian_of_summable_spectrum` (`NASC/GaussianApproximation.lean`) proves (ii)
+  for a diagonal covariance. `NASC.IsGaussian.shift_equivalent_iff_squareRoot_range` states (v) with
+  the singular alternative and is admitted. (iv) and (vi) have no NASC statement.
 
 * **24.14. Karhunen–Loève expansion.** Let $D\subset\mathbb R^d$ be
   measurable and let $u$ be a random field with $u\in L^2(\Omega,L^2(D))$,

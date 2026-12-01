@@ -40,7 +40,7 @@ unisolvence and affine derivative chain rule.
 * `NASC.exists_Wkp_two_of_convex_weakDirichlet`: `H²` regularity on convex domains.
 * `NASC.exists_poly_sobolev_error_le_of_convex`: the Bramble--Hilbert lemma.
 * `NASC.exists_scaled_lagrange_derivative_bound`: scaled Lagrange interpolation estimates.
-* `NASC.exists_uniform_interval_quasiInterpolator`: a stable quasi-interpolant.
+* `NASC.FiniteElements.QuasiInterpolator`: a stable quasi-interpolant.
 * `NASC.exists_raviartThomas_div_eq`: the divergence of the Raviart--Thomas space.
 * `NASC.exists_divergence_test_of_meanZero`: the continuous Stokes inf-sup condition.
 * `NASC.exists_gradient_of_curlFree_edgePolynomial`: exactness of the edge element sequence.
@@ -322,23 +322,6 @@ theorem exists_scaled_lagrange_derivative_bound {k r m : ℕ}
       ring
 
 end LagrangeEstimate
-
-/-- **Gap 18.11.** A uniform linear-element quasi-interpolant obtained by dual
-cell moments. These moments are defined on weak Sobolev representatives. -/
-theorem exists_uniform_interval_quasiInterpolator :
-    let Ω : Opens ℝ := ⟨Ioo 0 1, isOpen_Ioo⟩
-    ∃ C ≥ (0 : ℝ), ∀ n : ℕ, 0 < n →
-      ∃ I : W1p volume Ω 2 →L[ℝ] W1p volume Ω 2,
-      ∀ u : W1p volume Ω 2,
-        let h := (n : ℝ)⁻¹
-        let coeff := fun i : Fin (n + 1) ↦
-          if i.val < n then (∫ s in (0 : ℝ)..1, (4 - 6 * s) * W1p.value u ((i.val + s) * h))
-          else (∫ s in (0 : ℝ)..1, (6 * s - 2) * W1p.value u ((n - 1 + s) * h))
-        (W1p.value (I u) =ᵐ[volume.restrict Ω] fun x ↦
-          ∑ i : Fin (n + 1), coeff i * max 0 (1 - |(n : ℝ) * x - i.val|)) ∧
-        I (I u) = I u ∧ ‖I u‖ ≤ C * ‖u‖ ∧
-        ‖W1p.value (u - I u)‖ ≤ C * h * ‖W1p.gradient u‖ := by
-  sorry
 
 /-- **Gap 18.20.** The divergence of the reference Raviart--Thomas polynomial
 space `RT_k = (P_k)^d + x · H_k` is the full pressure polynomial space `P_k`. Here `H_k` is

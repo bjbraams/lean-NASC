@@ -6,12 +6,12 @@ public import Mathlib.LinearAlgebra.Matrix.Hessenberg.Defs
 public import Mathlib.RingTheory.Polynomial.Chebyshev
 
 import Mathlib.Algebra.Polynomial.Roots
+import Mathlib.Basic.Real.Sign
 import Mathlib.Analysis.InnerProductSpace.GramSchmidtOrtho
 import Mathlib.LinearAlgebra.Eigenspace.Charpoly
 import Mathlib.LinearAlgebra.Matrix.Charpoly.Basic
 import NASC.Support.LinearAlgebra
 import TauCeti.LinearAlgebra.Matrix.Triangular
-
 /-!
 # Eigenvalue and singular value computations
 
@@ -41,9 +41,10 @@ normalized Gram–Schmidt construction. Gap numbers refer to section 4 of `GAPS.
   `exists_norm_rayleighQuotientStep_sub_le_cube` (Rayleigh quotient iteration).
 * `IsQRIteration.eq_conjTranspose_mul_mul`, `IsQRIteration.pow_eq_mul_accumulatedR`,
   `IsQRIteration.exists_tendsto_conjTranspose_mul`: the QR algorithm.
-* `exists_unitary_conjTranspose_mul_upperHessenberg`, `IsUnreducedHessenberg.shifted_qr_step`.
+* `exists_unitary_conjTranspose_mul_upperHessenberg` in
+  `NASC.EigenvalueMethods.Hessenberg`, `IsUnreducedHessenberg.shifted_qr_step`.
 * `norm_conjTranspose_mul_sub_le_of_reductions`, `exists_arnoldiFrame`, `kaniel_paige_saad`,
-  `exists_unitary_conjTranspose_mul_bidiagonal`.
+  `exists_unitary_conjTranspose_mul_bidiagonal` in `NASC.EigenvalueMethods.Hessenberg`.
 * `exists_analyticOnNhd_sub_inv_pole_of_simple_eigenvalue` (Keldysh),
   `det_blockCompanionPencil`, `blockCompanionPencil_mulVec_eq_zero_iff`.
 -/
@@ -482,6 +483,58 @@ theorem exists_phase_norm_powerStep_iterate_sub_le {𝕜 E ι : Type*} [RCLike �
   exact (norm_normalize_sub_le_two_mul_norm_sub hw hunit).trans
     (mul_le_mul_of_nonneg_left hnear zero_le_two)
 
+/-- Error from unit `q` after normalizing `t • q + r`, for `t > 0` and `q` orthogonal to `r`. -/
+private theorem norm_normalize_orthogonal_add_le
+    {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
+    {q r : E} {t : ℝ} (hq : ‖q‖ = 1) (ht : 0 < t) (horth : inner ℝ q r = 0) :
+    ‖(‖t • q + r‖⁻¹) • (t • q + r) - q‖ ≤ ‖r‖ / t + (‖r‖ / t) ^ 2 := by
+  let u := t • q + r
+  have hsq : ‖u‖ ^ 2 = t ^ 2 + ‖r‖ ^ 2 := by
+    dsimp only [u]; rw [norm_add_sq_real, real_inner_smul_left, horth, mul_zero, mul_zero,
+      add_zero, norm_smul, Real.norm_eq_abs, abs_of_pos ht, hq, mul_one]
+  have hge : t ≤ ‖u‖ :=
+    le_of_sq_le_sq (by rw [hsq]; exact le_add_of_nonneg_right (sq_nonneg _)) (norm_nonneg _)
+  have hpos : 0 < ‖u‖ := lt_of_lt_of_le ht hge
+  have hdiff : (‖u‖⁻¹) • u - q = (t / ‖u‖ - 1) • q + (‖u‖⁻¹) • r := by
+    dsimp only [u]; rw [smul_add, smul_smul, mul_comm, ← div_eq_mul_inv, add_sub_right_comm]
+    nth_rw 3 [← one_smul ℝ q]; rw [← sub_smul]
+  have hsub : ‖u‖ - t = ‖r‖ ^ 2 / (‖u‖ + t) := by rw [eq_div_iff (by positivity)]; nlinarith [hsq]
+  have hden : t ^ 2 ≤ (‖u‖ + t) * ‖u‖ := by
+    rw [sq, add_mul]; exact (mul_le_mul hge hge ht.le (norm_nonneg _)).trans
+      (le_add_of_nonneg_right (mul_nonneg ht.le (norm_nonneg _)))
+  calc
+    ‖(‖u‖⁻¹) • u - q‖ ≤ ‖(t / ‖u‖ - 1) • q‖ + ‖(‖u‖⁻¹) • r‖ := by
+      rw [hdiff]; exact norm_add_le _ _
+    _ = (‖u‖ - t) / ‖u‖ + ‖r‖ / ‖u‖ := by
+      rw [norm_smul, norm_smul, hq, mul_one, Real.norm_eq_abs, Real.norm_eq_abs, abs_sub_comm,
+        abs_of_nonneg (by rw [sub_nonneg]; exact (div_le_one₀ hpos).mpr hge),
+        ← div_self (ne_of_gt hpos), div_sub_div_same,
+        abs_of_nonneg (inv_nonneg.mpr hpos.le), mul_comm, ← div_eq_mul_inv]
+    _ = ‖r‖ ^ 2 / ((‖u‖ + t) * ‖u‖) + ‖r‖ / ‖u‖ := by rw [hsub, div_div]
+    _ ≤ ‖r‖ ^ 2 / t ^ 2 + ‖r‖ / t := add_le_add
+      (div_le_div_of_nonneg_left (sq_nonneg _) (by positivity) hden)
+      (div_le_div_of_nonneg_left (norm_nonneg _) ht hge)
+    _ = ‖r‖ / t + (‖r‖ / t) ^ 2 := by rw [div_pow, add_comm]
+
+/-- Squared norm of a sum of orthonormal basis vectors equals the sum of squared coefficients. -/
+private theorem sq_norm_sum_orthonormal {ι E : Type*} [Fintype ι] [DecidableEq ι]
+    [NormedAddCommGroup E] [InnerProductSpace ℝ E] (b : OrthonormalBasis ι ℝ E)
+    (c : ι → ℝ) (s : Finset ι) :
+    ‖∑ i ∈ s, c i • b i‖ ^ 2 = ∑ i ∈ s, c i ^ 2 := by
+  let x := ∑ i ∈ s, c i • b i
+  have hinner (j : ι) : inner ℝ (b j) x = if j ∈ s then c j else 0 := by
+    simp only [x, inner_sum, real_inner_smul_right]
+    by_cases hj : j ∈ s
+    · rw [Finset.sum_eq_single_of_mem j hj]
+      · simp [hj]
+      · exact fun i _ hne => by simp [b.inner_eq_zero hne.symm]
+    · rw [ite_eq_right hj, Finset.sum_eq_zero (fun i hi => by
+        simp [b.inner_eq_zero (fun (h : j = i) => hj (h.symm ▸ hi))])]
+  rw [← b.sum_sq_inner_right x]
+  simp_rw [hinner]
+  rw [← Finset.sum_subset (Finset.subset_univ s) (fun j _ hj => by simp [hj])]
+  refine Finset.sum_congr rfl fun j hj => by simp [hj]
+
 /-- **Gap 4.5.** Local cubic error for Rayleigh quotient iteration at a simple real
 symmetric eigenpair, whenever the shifted linear solve is nonsingular. -/
 theorem exists_norm_rayleighQuotientStep_sub_le_cube {n : ℕ}
@@ -496,7 +549,255 @@ theorem exists_norm_rayleighQuotientStep_sub_le_cube {n : ℕ}
       let M := A - shift • (1 : Matrix (Fin n) (Fin n) ℝ)
       M.det ≠ 0 → ∃ sign : ℝ, (sign = 1 ∨ sign = -1) ∧
         ‖sign • powerStep (M⁻¹).toEuclideanLin v - q‖ ≤ C * ‖v - q‖ ^ 3 := by
-  sorry
+  classical
+  let T := A.toEuclideanLin
+  have hT : T.IsSymmetric := isSymmetric_toEuclideanLin_iff.mpr hA
+  let hn : Module.finrank ℝ (EuclideanSpace ℝ (Fin n)) = n := finrank_euclideanSpace_fin
+  let b := hT.eigenvectorBasis hn
+  let μ : Fin n → ℝ := hT.eigenvalues hn
+  have hTb (i : Fin n) : T (b i) = μ i • b i := by
+    simp [b, μ, id_eq, RCLike.ofReal_real_eq_id]
+  have hcard : ({i | μ i = e} : Finset (Fin n)).card = 1 := by
+    have hc := hT.card_filter_eigenvalues_eq hn e
+    dsimp only [μ, T] at hc ⊢
+    rw [Module.End.eigenspace_def, Module.End.one_eq_id] at hc
+    exact hc.trans hsimple
+  obtain ⟨i₀, hi₀⟩ := Finset.card_eq_one.mp hcard
+  have hμ0 : μ i₀ = e := by
+    simpa using (hi₀.symm ▸ Finset.mem_singleton_self i₀ :
+      i₀ ∈ ({i | μ i = e} : Finset (Fin n)))
+  have hμne (i : Fin n) (hi : i ≠ i₀) : μ i ≠ e := fun heq => hi <| by
+    rw [← Finset.mem_singleton, ← hi₀]; simpa using heq
+  let σ : ℝ := inner ℝ (b i₀) q
+  have hαq (i : Fin n) : b.repr q i = if i = i₀ then σ else 0 := by
+    by_cases hi : i = i₀
+    · simp [hi, b.repr_apply_apply, σ]
+    · have hL : ⟪b i, T q⟫_ℝ = μ i * ⟪b i, q⟫_ℝ := by
+        rw [← (hT (b i) q), hTb i, real_inner_smul_left]
+      have hR : ⟪b i, T q⟫_ℝ = e * ⟪b i, q⟫_ℝ := by rw [he, real_inner_smul_right]
+      have h0 : ⟪b i, q⟫_ℝ = 0 := by
+        have : (μ i - e) * ⟪b i, q⟫_ℝ = 0 := by rw [sub_mul, ← hL, hR]; exact sub_self _
+        exact (mul_eq_zero.mp this).resolve_left (sub_ne_zero.mpr (hμne i hi))
+      simpa [hi, b.repr_apply_apply] using h0
+  have hqexp : q = σ • b i₀ := by
+    rw [← b.sum_repr q, Finset.sum_eq_single_of_mem i₀ (Finset.mem_univ i₀)]
+    · simp [hαq]
+    · intro i _ hi
+      simp [hαq, hi]
+  have hσsq : σ ^ 2 = 1 := by
+    have hsum := b.sum_sq_inner_right q
+    rw [hq, one_pow] at hsum
+    simp_rw [← b.repr_apply_apply] at hsum
+    rw [Finset.sum_eq_single_of_mem i₀ (Finset.mem_univ i₀)
+      (fun i _ hi => by simp [hαq, hi])] at hsum
+    simpa [hαq] using hsum
+  have hσ : σ = 1 ∨ σ = -1 := by
+    have : (σ - 1) * (σ + 1) = 0 := by rw [mul_comm, ← sq_sub_sq, hσsq, one_pow, sub_self]
+    rcases mul_eq_zero.mp this with h | h
+    · exact Or.inl (eq_of_sub_eq_zero h)
+    · exact Or.inr (eq_neg_of_add_eq_zero_left h)
+  let others := Finset.univ.erase i₀
+  by_cases hothers : others.Nonempty
+  · let γ := others.inf' hothers fun i => |μ i - e|
+    let R := ∑ i, |μ i - e|
+    have hγpos : 0 < γ := by
+      obtain ⟨j, hj, hjγ⟩ := Finset.exists_mem_eq_inf' hothers fun i => |μ i - e|
+      simpa [γ, ← hjγ] using abs_pos.mpr (sub_ne_zero.mpr (hμne j (Finset.mem_erase.mp hj).1))
+    have hR0 : 0 ≤ R := Finset.sum_nonneg fun _ _ => abs_nonneg _
+    have hγleR : γ ≤ R := by
+      obtain ⟨j, _, hjγ⟩ := Finset.exists_mem_eq_inf' hothers fun i => |μ i - e|
+      simpa [γ, R, ← hjγ] using
+        Finset.single_le_sum (fun i _ => abs_nonneg (μ i - e)) (Finset.mem_univ j)
+    have hRδ : R * (γ / (4 * (R + 1))) ^ 2 ≤ γ / 2 := by
+      field_simp; nlinarith [hγleR, hγpos, sq_nonneg (R + 1)]
+    have hηδ : (4 * R / γ) * (γ / (4 * (R + 1))) ^ 3 ≤ 1 := by
+      have hle : R ≤ R + 1 := le_add_of_nonneg_right zero_le_one
+      have hc : R * γ ^ 2 ≤ (R + 1) ^ 3 :=
+        (mul_le_mul hle (pow_le_pow_left₀ hγpos.le (hγleR.trans hle) 2) (sq_nonneg γ)
+          (hR0.trans hle)).trans (by rw [mul_comm, ← pow_succ])
+      field_simp; nlinarith [hc]
+    refine ⟨γ / (4 * (R + 1)), by positivity, 8 * R / γ, by positivity, ?_⟩
+    intro v hv hclose shift M hdet
+    let α (i : Fin n) : ℝ := inner ℝ (b i) v
+    have hα1 : ∑ i, α i ^ 2 = 1 := by simp_rw [α]; rw [b.sum_sq_inner_right, hv, one_pow]
+    let s2 := ∑ i ∈ others, α i ^ 2
+    have hs2eq : s2 = 1 - α i₀ ^ 2 := by
+      have h := Finset.add_sum_erase Finset.univ (fun i => α i ^ 2) (Finset.mem_univ i₀)
+      rw [hα1] at h; linarith
+    have hd2 : ‖v - q‖ ^ 2 = 2 * (1 - inner ℝ q v) := by
+      rw [norm_sub_sq_real, hq, hv, real_inner_comm]; linarith
+    have hinner : (1 / 2 : ℝ) ≤ inner ℝ q v := by
+      have hle : ‖v - q‖ ≤ 1 :=
+        hclose.trans ((div_le_one₀ (by positivity)).2 (by linarith [hγleR]))
+      nlinarith [hd2, hle, norm_nonneg (v - q)]
+    have hqi : inner ℝ q v = σ * α i₀ := by rw [hqexp, real_inner_smul_left]
+    have hσabs : |σ| = 1 := by rcases hσ with h | h <;> simp [h]
+    have hαabs : |α i₀| = inner ℝ q v := by
+      have hnn : 0 ≤ inner ℝ q v := by linarith [hinner]
+      rw [← abs_of_nonneg hnn, hqi, abs_mul, hσabs, one_mul]
+    have hs2le : s2 ≤ ‖v - q‖ ^ 2 := by
+      have hine : |inner ℝ q v| ≤ 1 := by simpa [hq, hv] using abs_real_inner_le_norm q v
+      rw [hs2eq, ← sq_abs, hαabs]
+      nlinarith [hd2, hine]
+    have hshift : shift = ∑ i, μ i * α i ^ 2 := by
+      dsimp only [shift]; rw [← b.sum_inner_mul_inner v (T v)]
+      refine Finset.sum_congr rfl fun i _ ↦ ?_
+      nth_rw 1 [real_inner_comm]
+      rw [← (hT (b i) v), hTb i, real_inner_smul_left, mul_left_comm, ← sq]
+    have hdiff : shift - e = ∑ i ∈ others, (μ i - e) * α i ^ 2 := by
+      have hsum : ∑ i, (μ i - e) * α i ^ 2 = shift - e := by
+        simp_rw [sub_mul, Finset.sum_sub_distrib, hshift, ← Finset.mul_sum, hα1, mul_one]
+      rw [← hsum, ← Finset.add_sum_erase Finset.univ _ (Finset.mem_univ i₀), hμ0, sub_self,
+        zero_mul, zero_add]
+    have hρle : |shift - e| ≤ R * s2 := by
+      rw [hdiff]
+      refine (Finset.abs_sum_le_sum_abs _ _).trans ?_
+      simp_rw [abs_mul, abs_sq]
+      refine (Finset.sum_le_sum fun i _ ↦ mul_le_mul_of_nonneg_right
+        (Finset.single_le_sum (fun j _ ↦ abs_nonneg (μ j - e)) (Finset.mem_univ i))
+        (sq_nonneg (α i))).trans ?_
+      dsimp only [R, s2]; rw [← Finset.mul_sum]
+    have hρhalf : |shift - e| ≤ γ / 2 :=
+      (hρle.trans (mul_le_mul_of_nonneg_left hs2le hR0)).trans <|
+        (mul_le_mul_of_nonneg_left (pow_le_pow_left₀ (norm_nonneg _) hclose 2) hR0).trans hRδ
+    have hlin : M.toEuclideanLin = T - shift • LinearMap.id := by
+      simp [M, T, map_sub, map_smul, Matrix.toLpLin_one]
+    have hμneρ (i : Fin n) : μ i ≠ shift := by
+      intro hi
+      have hker : M.toEuclideanLin.ker ≠ ⊥ := (Submodule.ne_bot_iff _).mpr
+        ⟨b i, LinearMap.mem_ker.mpr <| by rw [hlin, LinearMap.sub_apply, hTb i, hi,
+          LinearMap.smul_apply, LinearMap.id_apply, sub_self],
+          fun h0 => by simpa [h0] using b.norm_eq_one i⟩
+      exact hdet <| by simpa [LinearMap.det_toLpLin] using
+        LinearMap.det_eq_zero_iff_ker_ne_bot.mpr hker
+    have hsep (i) (hi : i ∈ others) : γ / 2 ≤ |μ i - shift| := by
+      have h3 := abs_sub_abs_le_abs_sub (μ i - e) (shift - e)
+      rw [sub_sub_sub_cancel_right] at h3
+      linarith [Finset.inf'_le (fun j => |μ j - e|) hi, hρhalf, h3]
+    let coeff (i : Fin n) : ℝ := α i / (μ i - shift)
+    let y : EuclideanSpace ℝ (Fin n) := ∑ i, coeff i • b i
+    have hSy : M.toEuclideanLin y = v := by
+      have hterm (i : Fin n) : M.toEuclideanLin (coeff i • b i) = α i • b i := by
+        rw [hlin, LinearMap.sub_apply, map_smul, hTb i, LinearMap.smul_apply,
+          LinearMap.id_apply, smul_smul, smul_smul, ← sub_smul,
+          mul_comm shift (coeff i), ← mul_sub]
+        dsimp only [coeff]; rw [div_mul_cancel₀ _ (sub_ne_zero.mpr (hμneρ i))]
+      dsimp only [y]; rw [map_sum]
+      simp_rw [hterm]; rw [← b.sum_repr' v]
+    have hInv : (M⁻¹).toEuclideanLin v = y := by
+      have happ : M.toEuclideanLin ((M⁻¹).toEuclideanLin v) = v := by
+        rw [← LinearMap.comp_apply, ← Matrix.toLpLin_mul_same,
+          Matrix.mul_nonsing_inv _ (isUnit_iff_ne_zero.mpr hdet), Matrix.toLpLin_one,
+          LinearMap.id_apply]
+      have hinj : Function.Injective M.toEuclideanLin := by
+        rw [← LinearMap.ker_eq_bot]
+        by_contra hker
+        exact hdet <| by simpa [LinearMap.det_toLpLin] using
+          LinearMap.det_eq_zero_iff_ker_ne_bot.mpr hker
+      exact hinj (happ.trans hSy.symm)
+    let β : ℝ := coeff i₀
+    let r : EuclideanSpace ℝ (Fin n) := ∑ i ∈ others, coeff i • b i
+    have hy : y = β • b i₀ + r := by
+      dsimp only [y, r, β]
+      rw [← Finset.add_sum_erase Finset.univ (fun i => coeff i • b i) (Finset.mem_univ i₀)]
+    have hβform : β = α i₀ / (e - shift) := by dsimp only [β, coeff]; rw [hμ0]
+    have hαne : α i₀ ≠ 0 := abs_pos.mp <|
+      lt_of_lt_of_le (by norm_num : (0 : ℝ) < 1 / 2) (by rw [hαabs]; exact hinner)
+    have hβne : β ≠ 0 := by
+      rw [hβform]
+      exact div_ne_zero hαne (sub_ne_zero.mpr (by simpa [hμ0] using hμneρ i₀))
+    have horthq : inner ℝ q r = 0 := by
+      dsimp only [r]; rw [hqexp, real_inner_smul_left, inner_sum]
+      exact mul_eq_zero.mpr <| Or.inr <| Finset.sum_eq_zero fun i hi => by
+        rw [real_inner_smul_right, b.inner_eq_zero (Finset.mem_erase.mp hi).1.symm, mul_zero]
+    have hrle : ‖r‖ ≤ (2 / γ) * Real.sqrt s2 := by
+      refine le_of_sq_le_sq ?_ (by positivity)
+      rw [sq_norm_sum_orthonormal b coeff others, mul_pow,
+        Real.sq_sqrt (Finset.sum_nonneg fun _ _ => sq_nonneg _)]
+      calc
+        ∑ i ∈ others, coeff i ^ 2 ≤ ∑ i ∈ others, (|α i| / (γ / 2)) ^ 2 := by
+          refine Finset.sum_le_sum fun i hi => ?_
+          dsimp only [coeff]; rw [← sq_abs, abs_div]
+          exact pow_le_pow_left₀ (div_nonneg (abs_nonneg (α i)) (abs_nonneg (μ i - shift)))
+            (div_le_div_of_nonneg_left (abs_nonneg (α i)) (by positivity) (hsep i hi)) 2
+        _ = (2 / γ) ^ 2 * s2 := by
+          have hcoeff (i) (_ : i ∈ others) :
+              (|α i| / (γ / 2)) ^ 2 = (2 / γ) ^ 2 * α i ^ 2 := by
+            rw [div_div_eq_mul_div]
+            nth_rw 1 [mul_comm]
+            rw [mul_div_right_comm, mul_pow, sq_abs]
+          rw [Finset.sum_congr rfl hcoeff]; dsimp only [s2]; rw [← Finset.mul_sum]
+    have hβabs : |β| = |α i₀| / |e - shift| := by rw [hβform, abs_div]
+    have hprod : s2 * Real.sqrt s2 ≤ ‖v - q‖ ^ 3 := by
+      refine (mul_le_mul hs2le (Real.sqrt_le_sqrt hs2le) (Real.sqrt_nonneg _)
+        (sq_nonneg _)).trans ?_
+      rw [Real.sqrt_sq (norm_nonneg _), ← pow_succ]
+    have hη : ‖r‖ / |β| ≤ (4 * R / γ) * ‖v - q‖ ^ 3 := by
+      have habs : |e - shift| ≤ R * s2 := by rw [abs_sub_comm]; exact hρle
+      have hnum : ‖r‖ * |e - shift| ≤ (2 / γ) * Real.sqrt s2 * (R * s2) :=
+        mul_le_mul hrle habs (abs_nonneg _) (by positivity)
+      have hhalf : (1 / 2 : ℝ) ≤ |α i₀| := by rw [hαabs]; exact hinner
+      calc
+        ‖r‖ / |β| = ‖r‖ * |e - shift| / |α i₀| := by rw [hβabs, div_div_eq_mul_div]
+        _ ≤ ((2 / γ) * Real.sqrt s2 * (R * s2)) / |α i₀| := by
+          exact div_le_div_of_nonneg_right hnum (by linarith [hαne, hαabs])
+        _ ≤ ((2 / γ) * Real.sqrt s2 * (R * s2)) / (1 / 2) :=
+          div_le_div_of_nonneg_left (by positivity) (by norm_num) hhalf
+        _ = (4 * R / γ) * (s2 * Real.sqrt s2) := by field_simp; ring
+        _ ≤ (4 * R / γ) * ‖v - q‖ ^ 3 :=
+          mul_le_mul_of_nonneg_left hprod (by positivity)
+    have hη1 : ‖r‖ / |β| ≤ 1 := (hη.trans (mul_le_mul_of_nonneg_left
+      (pow_le_pow_left₀ (norm_nonneg _) hclose 3) (by positivity))).trans hηδ
+    let φ : ℝ := σ * Real.sign β
+    have hφ : φ = 1 ∨ φ = -1 := (abs_eq zero_le_one).mp <| by
+      dsimp only [φ]; rw [abs_mul, hσabs, one_mul]
+      rcases Real.sign_apply_eq_of_ne_zero β hβne with h | h <;> simp [h]
+    have hsignβ : Real.sign β * β = |β| := by
+      rcases hβne.lt_or_gt with hβ | hβ
+      · rw [Real.sign_of_neg hβ, abs_of_neg hβ, neg_one_mul]
+      · rw [Real.sign_of_pos hβ, abs_of_pos hβ, one_mul]
+    have hφy : φ • y = |β| • q + φ • r := by
+      dsimp only [φ]; rw [hy, smul_add, smul_smul, mul_assoc, hsignβ, mul_comm σ,
+        ← smul_smul, ← hqexp]
+    have hφ1 : |φ| = 1 := by rcases hφ with h | h <;> simp [h]
+    have hstep : φ • powerStep (M⁻¹).toEuclideanLin v =
+        (‖|β| • q + φ • r‖⁻¹) • (|β| • q + φ • r) := by
+      have hny : ‖φ • y‖ = ‖y‖ := by rw [norm_smul, Real.norm_eq_abs, hφ1, one_mul]
+      rw [powerStep_def, hInv, ← hφy, smul_smul, smul_smul, hny, mul_comm]; norm_cast
+    have herr := norm_normalize_orthogonal_add_le (r := φ • r) (t := |β|) hq
+      (abs_pos.mpr hβne) (by rw [real_inner_smul_right, horthq, mul_zero])
+    have hrφ : ‖φ • r‖ = ‖r‖ := by rw [norm_smul, Real.norm_eq_abs, hφ1, one_mul]
+    have hquad : ‖r‖ / |β| + (‖r‖ / |β|) ^ 2 ≤ 2 * (‖r‖ / |β|) := by
+      rw [sq, two_mul, add_comm]
+      exact add_le_add_left ((mul_le_mul_of_nonneg_left hη1
+        (div_nonneg (norm_nonneg r) (abs_nonneg β))).trans_eq (mul_one _)) _
+    refine ⟨φ, hφ, ?_⟩
+    calc
+      ‖φ • powerStep (M⁻¹).toEuclideanLin v - q‖ ≤ ‖r‖ / |β| + (‖r‖ / |β|) ^ 2 := by
+        rw [hstep, ← hrφ]; exact herr
+      _ ≤ 2 * (‖r‖ / |β|) := hquad
+      _ ≤ 2 * ((4 * R / γ) * ‖v - q‖ ^ 3) := mul_le_mul_of_nonneg_left hη zero_le_two
+      _ = (8 * R / γ) * ‖v - q‖ ^ 3 := by
+        rw [← mul_assoc, show (2 : ℝ) * (4 * R / γ) = 8 * R / γ by field_simp; ring]
+  · refine ⟨1, by positivity, 0, le_rfl, ?_⟩
+    intro v hv _ shift M hdet; exfalso
+    have honly (i : Fin n) : i = i₀ := by
+      by_contra hi; exact hothers ⟨i, Finset.mem_erase.mpr ⟨hi, Finset.mem_univ i⟩⟩
+    have hvexp : v = inner ℝ (b i₀) v • b i₀ := by
+      nth_rw 1 [← b.sum_repr v]; rw [Finset.sum_eq_single_of_mem i₀ (Finset.mem_univ i₀)
+        (fun i _ hi => (hi (honly i)).elim), b.repr_apply_apply]
+    have hTv : T v = e • v := by
+      rw [hvexp, map_smul, hTb i₀, hμ0, smul_smul, mul_comm, ← smul_smul, ← hvexp]
+    have hshift : shift = e := by
+      dsimp only [shift]; rw [hTv, real_inner_smul_right, real_inner_self_eq_norm_sq, hv,
+        one_pow, mul_one]
+    apply hdet
+    have hker : M.toEuclideanLin.ker ≠ ⊥ := (Submodule.ne_bot_iff _).mpr ⟨b i₀,
+      LinearMap.mem_ker.mpr <| by rw [show M.toEuclideanLin = T - shift • LinearMap.id by
+          simp [M, T, map_sub, map_smul, Matrix.toLpLin_one], LinearMap.sub_apply,
+          hTb i₀, hshift, hμ0, LinearMap.smul_apply, LinearMap.id_apply, sub_self],
+      fun h0 => by simpa [h0] using b.norm_eq_one i₀⟩
+    simpa [LinearMap.det_toLpLin] using LinearMap.det_eq_zero_iff_ker_ne_bot.mpr hker
 
 /-- An exact unshifted QR iteration, numbered from zero. -/
 def IsQRIteration {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
@@ -599,16 +900,6 @@ theorem IsQRIteration.exists_tendsto_conjTranspose_mul {n : ℕ}
     ∃ phase : ℕ → Fin n → ℂ, (∀ k i, ‖phase k i‖ = 1) ∧
       Tendsto (fun k ↦ (Matrix.diagonal (phase k))ᴴ * B k * Matrix.diagonal (phase k))
         atTop (nhds (T * Matrix.diagonal eigs * T⁻¹)) := by
-  sorry
-
-/-- **Gap 4.8.** Householder reduction: every square matrix is unitarily similar to an upper
-Hessenberg matrix by a unitary matrix with a prescribed unit first column. For real input the
-reduction is orthogonal. The first column is what the implicit-Q theorem fixes. -/
-theorem exists_unitary_conjTranspose_mul_upperHessenberg {𝕜 : Type*} [RCLike 𝕜] {n : ℕ}
-    (A : Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜) (q : EuclideanSpace 𝕜 (Fin (n + 1)))
-    (hq : ‖q‖ = 1) :
-    ∃ Q : Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜, Q ∈ unitary (Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜) ∧
-      (∀ i, Q i 0 = q i) ∧ (Qᴴ * A * Q).IsUpperHessenberg := by
   sorry
 
 /-- An unreduced upper Hessenberg matrix: upper Hessenberg with nonzero subdiagonal. -/
@@ -930,20 +1221,6 @@ theorem kaniel_paige_saad {n m : ℕ}
     let t := (Polynomial.Chebyshev.T ℝ m).eval (1 + 2 * (top - second) / (second - bottom))
     let ritz := (isHermitian_conjTranspose_mul_mul Q hA).eigenvalues₀ 0
     top - (top - bottom) * angle / t ^ 2 ≤ ritz ∧ ritz ≤ top := by
-  sorry
-
-/-- **Gap 4.16.** Golub–Kahan bidiagonalization: for every unit starting vector `v` there is a
-unitary reduction `Uᴴ A V` to upper bidiagonal form with nonnegative real diagonal `d` and
-superdiagonal `e`, in which `V` has first column `v`. It preserves the singular values. -/
-theorem exists_unitary_conjTranspose_mul_bidiagonal {𝕜 : Type*} [RCLike 𝕜] {m n : ℕ}
-    (A : Matrix (Fin m) (Fin (n + 1)) 𝕜) (v : EuclideanSpace 𝕜 (Fin (n + 1))) (hv : ‖v‖ = 1) :
-    ∃ (U : Matrix (Fin m) (Fin m) 𝕜) (V : Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜) (d e : ℕ → ℝ),
-      U ∈ unitary (Matrix (Fin m) (Fin m) 𝕜) ∧
-      V ∈ unitary (Matrix (Fin (n + 1)) (Fin (n + 1)) 𝕜) ∧ (∀ i, V i 0 = v i) ∧
-      (∀ k, 0 ≤ d k) ∧ (∀ k, 0 ≤ e k) ∧
-      (∀ i j, (Uᴴ * A * V) i j =
-        if i.val = j.val then (d i.val : 𝕜) else if i.val + 1 = j.val then (e i.val : 𝕜) else 0) ∧
-      (Uᴴ * A * V).toEuclideanLin.singularValues = A.toEuclideanLin.singularValues := by
   sorry
 
 /-- **Gap 4.18.** Keldysh's local residue formula at a simple nonlinear eigenvalue. -/

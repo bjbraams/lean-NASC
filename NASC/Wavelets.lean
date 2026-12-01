@@ -3,6 +3,21 @@ module
 public import NASC.Support.BestApproximation
 public import Mathlib.MeasureTheory.Function.L2Space
 public import Mathlib.MeasureTheory.Measure.Lebesgue.Basic
+import Mathlib.Algebra.BigOperators.Ring.Finset
+import Mathlib.Algebra.Order.Archimedean.Real.Basic
+import Mathlib.Algebra.Order.Floor.Ring
+import Mathlib.Algebra.Order.Ring.Abs
+import Mathlib.Analysis.Normed.Group.Real
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Data.Int.Interval
+import Mathlib.MeasureTheory.Function.LpSeminorm.CompareExp
+import Mathlib.MeasureTheory.Function.LpSeminorm.SMul
+import Mathlib.MeasureTheory.Function.LpSeminorm.TriangleInequality
+import Mathlib.MeasureTheory.Group.Integral
+import Mathlib.MeasureTheory.Group.Measure
+import Mathlib.MeasureTheory.Measure.Haar.NormedSpace
+import Mathlib.MeasureTheory.Measure.Lebesgue.EqHaar
+import Mathlib.Topology.MetricSpace.Bounded
 
 /-!
 # Wavelets and approximation spaces
@@ -43,6 +58,534 @@ theorem scaleTranslate_apply (φ : ℝ → ℝ) (j : ℤ) (x : ℝ) :
     scaleTranslate φ j x = φ (2 * x - j) := by
   rfl
 
+/-- Translation preserves membership in `L²(ℝ)`. -/
+private theorem memLp_comp_sub {f : ℝ → ℝ} (hf : MemLp f 2 volume) (t : ℝ) :
+    MemLp (fun x ↦ f (x - t)) 2 volume := by
+  simpa [Function.comp_def] using
+    hf.comp_measurePreserving (measurePreserving_sub_right volume t)
+
+/-- Dilation by a nonzero constant preserves membership in `L²(ℝ)`. -/
+private theorem memLp_comp_mul_left {f : ℝ → ℝ} {c : ℝ} (hf : MemLp f 2 volume)
+    (hc : c ≠ 0) : MemLp (fun x ↦ f (c * x)) 2 volume := by
+  have hsm : AEStronglyMeasurable (fun x ↦ f (c * x)) volume := by
+    have hq := Measure.quasiMeasurePreserving_smul (volume : Measure ℝ) hc
+    simpa [Function.comp_def, smul_eq_mul] using
+      hf.aestronglyMeasurable.comp_quasiMeasurePreserving hq
+  rw [memLp_two_iff_integrable_sq hsm]
+  exact hf.integrable_sq.comp_mul_left' hc
+
+/-- Each half-scale translate of an `L²` function is square-integrable. -/
+private theorem memLp_scaleTranslate {φ : ℝ → ℝ} (hL : MemLp φ 2 volume) (j : ℤ) :
+    MemLp (scaleTranslate φ j) 2 volume := by
+  have hfun : scaleTranslate φ j = fun x ↦ φ (2 * x - (j : ℝ)) := by
+    funext x
+    exact scaleTranslate_apply φ j x
+  rw [hfun]
+  exact memLp_comp_mul_left (memLp_comp_sub hL (j : ℝ)) (by norm_num : (2 : ℝ) ≠ 0)
+
+/-- The product of two `L²` functions is integrable. -/
+private theorem integrable_mul_of_memLp_two {f g : ℝ → ℝ} (hf : MemLp f 2 volume)
+    (hg : MemLp g 2 volume) : Integrable (fun x ↦ f x * g x) volume := by
+  rw [← memLp_one_iff_integrable]
+  exact hf.fun_mul (hpqr := ENNReal.HolderConjugate.instTwoTwo) hg
+
+/-- Half-scale integer translates are orthogonal, and each has squared norm `1 / 2`. -/
+private theorem integral_scaleTranslate_mul {φ : ℝ → ℝ}
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (j k : ℤ) :
+    ∫ x, scaleTranslate φ j x * scaleTranslate φ k x =
+      if j = k then (1 / 2 : ℝ) else 0 := by
+  have hcomp :
+      ∫ x, scaleTranslate φ j x * scaleTranslate φ k x =
+        |(2 : ℝ)⁻¹| * ∫ y, φ (y - (j : ℝ)) * φ (y - (k : ℝ)) := by
+    simpa [scaleTranslate_apply, smul_eq_mul] using
+      Measure.integral_comp_mul_left
+        (fun y : ℝ ↦ φ (y - (j : ℝ)) * φ (y - (k : ℝ))) 2
+  have habs : |(2 : ℝ)⁻¹| = 1 / 2 := by norm_num
+  have hshift :
+      ∫ y, φ (y - (j : ℝ)) * φ (y - (k : ℝ)) =
+        ∫ y, φ y * φ (y - ((k - j : ℤ) : ℝ)) := by
+    rw [← integral_sub_right_eq_self
+        (fun y ↦ φ y * φ (y - ((k - j : ℤ) : ℝ))) (j : ℝ)]
+    refine integral_congr_ae (ae_of_all volume fun y ↦ ?_)
+    dsimp
+    have harg : (y - (j : ℝ)) - ((k - j : ℤ) : ℝ) = y - (k : ℝ) := by
+      rw [Int.cast_sub, sub_sub_sub_cancel_right]
+    rw [harg]
+  have hzero :
+      ∫ y, φ y * φ (y - ((k - j : ℤ) : ℝ)) =
+        ∫ y, φ (y - (0 : ℤ)) * φ (y - ((k - j : ℤ) : ℝ)) := by
+    refine integral_congr_ae (ae_of_all volume fun y ↦ ?_)
+    dsimp
+    have hy : y - ((0 : ℤ) : ℝ) = y := by
+      rw [Int.cast_zero]
+      exact sub_zero y
+    rw [hy]
+  rw [hcomp, habs, hshift, hzero, horth 0 (k - j)]
+  by_cases hjk : j = k
+  · have h0 : (0 : ℤ) = k - j := by rw [hjk, sub_self]
+    rw [ite_eq_left h0, ite_eq_left hjk, mul_one]
+  · have hne : (0 : ℤ) ≠ k - j := by
+      intro h0
+      exact hjk (eq_of_sub_eq_zero h0.symm).symm
+    rw [ite_eq_right hne, ite_eq_right hjk, mul_zero]
+
+/-- A finite linear combination of the half-scale translates `x ↦ φ (2 x - j)`. -/
+private def scaleSpan (φ : ℝ → ℝ) (a : ℤ →₀ ℝ) : ℝ → ℝ :=
+  fun x ↦ ∑ j ∈ a.support, a j * scaleTranslate φ j x
+
+/-- Every finite half-scale combination of an `L²` function is square-integrable. -/
+private theorem memLp_scaleSpan {φ : ℝ → ℝ} (hL : MemLp φ 2 volume) (a : ℤ →₀ ℝ) :
+    MemLp (scaleSpan φ a) 2 volume := by
+  have hs : scaleSpan φ a =
+      fun x ↦ ∑ j ∈ a.support, a j * scaleTranslate φ j x := rfl
+  rw [hs]
+  refine memLp_finsetSum a.support fun j _ ↦ ?_
+  exact (memLp_scaleTranslate hL j).const_mul (a j)
+
+/-- Only finitely many half-scale translates meet a compactly supported function. -/
+private theorem finite_support_refinementCoeff (φ : ℝ → ℝ) (hφ : HasCompactSupport φ) :
+    (Function.support fun j : ℤ ↦ 2 * ∫ x, φ x * scaleTranslate φ j x).Finite := by
+  obtain ⟨R, hR⟩ := hφ.isCompact.isBounded.subset_closedBall (0 : ℝ)
+  refine (Set.finite_Icc (⌈-(3 * R)⌉ : ℤ) ⌊3 * R⌋).subset ?_
+  intro j hj
+  rw [Function.mem_support] at hj
+  have habs : |(j : ℝ)| ≤ 3 * R := by
+    by_contra hgt
+    apply hj
+    have hzero : ∀ x, φ x * scaleTranslate φ j x = 0 := by
+      intro x
+      by_contra hne
+      have hxφ : φ x ≠ 0 := (mul_ne_zero_iff.mp hne).1
+      have hψ : scaleTranslate φ j x ≠ 0 := (mul_ne_zero_iff.mp hne).2
+      have hxmem : x ∈ tsupport φ :=
+        subset_tsupport φ (Function.mem_support.mpr hxφ)
+      have hymem : 2 * x - (j : ℝ) ∈ tsupport φ :=
+        subset_tsupport φ (Function.mem_support.mpr
+          (by simpa [scaleTranslate_apply] using hψ))
+      have hxR : |x| ≤ R := by
+        have hxB : x ∈ Metric.closedBall (0 : ℝ) R := hR hxmem
+        rw [Metric.mem_closedBall, Real.dist_eq, sub_zero] at hxB
+        exact hxB
+      have hyR : |2 * x - (j : ℝ)| ≤ R := by
+        have hyB : 2 * x - (j : ℝ) ∈ Metric.closedBall (0 : ℝ) R := hR hymem
+        rw [Metric.mem_closedBall, Real.dist_eq, sub_zero] at hyB
+        exact hyB
+      have htri : |(j : ℝ)| ≤ |2 * x| + |2 * x - (j : ℝ)| := by
+        have hcancel : 2 * x - (2 * x - (j : ℝ)) = (j : ℝ) := sub_sub_cancel _ _
+        calc
+          |(j : ℝ)| = |2 * x - (2 * x - (j : ℝ))| := by
+            conv_lhs => rw [← hcancel]
+          _ = |2 * x + -(2 * x - (j : ℝ))| := by rw [sub_eq_add_neg]
+          _ ≤ |2 * x| + |-(2 * x - (j : ℝ))| := abs_add_le _ _
+          _ = |2 * x| + |2 * x - (j : ℝ)| := by rw [abs_neg]
+      have hmul : |2 * x| = 2 * |x| := by
+        rw [abs_mul, abs_of_nonneg (by norm_num : (0 : ℝ) ≤ 2)]
+      have hle : |(j : ℝ)| ≤ 3 * R := by
+        rw [hmul] at htri
+        linarith [hxR, hyR]
+      exact hgt hle
+    rw [funext hzero, integral_zero, mul_zero]
+  rw [Set.mem_Icc, Int.ceil_le, Int.le_floor]
+  exact abs_le.mp habs
+
+/-- An even shift selects one value of a finitely supported mask. -/
+private theorem sum_finsupp_evenShift (h : ℤ →₀ ℝ) (j k : ℤ) :
+    ∑ m ∈ h.support, h m * (if j = m - 2 * k then (1 : ℝ) else 0) =
+      h (j + 2 * k) := by
+  have hsum :
+      ∑ m ∈ h.support, h m * (if j = m - 2 * k then (1 : ℝ) else 0) =
+        ∑ m ∈ h.support, if m = j + 2 * k then h m else 0 := by
+    refine Finset.sum_congr rfl fun m _ ↦ ?_
+    by_cases hmk : m = j + 2 * k
+    · have hj : j = m - 2 * k := by
+        rw [hmk, add_sub_cancel_right]
+      rw [ite_eq_left hj, ite_eq_left hmk, mul_one]
+    · have hj : j ≠ m - 2 * k := by
+        intro hje
+        apply hmk
+        rw [hje, sub_add_cancel]
+      rw [ite_eq_right hj, ite_eq_right hmk, mul_zero]
+  rw [hsum, Finset.sum_ite_eq' h.support (j + 2 * k) fun m ↦ h m]
+  by_cases hmem : j + 2 * k ∈ h.support
+  · rw [ite_eq_left hmem]
+  · rw [ite_eq_right hmem]
+    exact (Finsupp.notMem_support_iff.mp hmem).symm
+
+/-- The even-shift autocorrelation of a finitely supported real mask. -/
+private theorem sum_finsupp_evenShift_sq (h : ℤ →₀ ℝ) (k : ℤ) :
+    ∑ j ∈ h.support, ∑ m ∈ h.support,
+        h j * h m * (if j = m - 2 * k then (1 / 2 : ℝ) else 0) =
+      (1 / 2) * ∑ j ∈ h.support, h j * h (j + 2 * k) := by
+  have hterm : ∀ j m,
+      h j * h m * (if j = m - 2 * k then (1 / 2 : ℝ) else 0) =
+        (1 / 2) * (h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0)) := by
+    intro j m
+    by_cases hjm : j = m - 2 * k
+    · rw [ite_eq_left hjm, ite_eq_left hjm, mul_one]
+      exact mul_comm (h j * h m) (1 / 2)
+    · rw [ite_eq_right hjm, ite_eq_right hjm, mul_zero, mul_zero]
+  have hinner : ∀ j,
+      ∑ m ∈ h.support, h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0) =
+        h j * h (j + 2 * k) := by
+    intro j
+    have hfactor :
+        ∑ m ∈ h.support, h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0) =
+          h j * ∑ m ∈ h.support,
+            h m * (if j = m - 2 * k then (1 : ℝ) else 0) := by
+      rw [Finset.mul_sum]
+      refine Finset.sum_congr rfl fun m _ ↦ ?_
+      rw [mul_assoc]
+    rw [hfactor, sum_finsupp_evenShift h j k]
+  have hpull :
+      ∑ j ∈ h.support, ∑ m ∈ h.support,
+          h j * h m * (if j = m - 2 * k then (1 / 2 : ℝ) else 0) =
+        ∑ j ∈ h.support, ∑ m ∈ h.support,
+          (1 / 2) * (h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0)) := by
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    exact Finset.sum_congr rfl fun m _ ↦ hterm j m
+  have hfactor :
+      ∑ j ∈ h.support, ∑ m ∈ h.support,
+          (1 / 2) * (h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0)) =
+        ∑ j ∈ h.support,
+          (1 / 2) * ∑ m ∈ h.support,
+            h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0) := by
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    rw [← Finset.mul_sum]
+  rw [hpull, hfactor]
+  have hcollapse :
+      ∑ j ∈ h.support,
+          (1 / 2) * ∑ m ∈ h.support,
+            h j * h m * (if j = m - 2 * k then (1 : ℝ) else 0) =
+        ∑ j ∈ h.support, (1 / 2) * (h j * h (j + 2 * k)) := by
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    rw [hinner j]
+  rw [hcollapse, ← Finset.mul_sum]
+
+/-- An integer shift of a half-scale translate changes the index by an even step. -/
+private theorem scaleTranslate_add (φ : ℝ → ℝ) (m k : ℤ) (x : ℝ) :
+    scaleTranslate φ m (x + (k : ℝ)) = scaleTranslate φ (m - 2 * k) x := by
+  rw [scaleTranslate_apply, scaleTranslate_apply]
+  refine congrArg φ ?_
+  rw [Int.cast_sub, Int.cast_mul, Int.cast_ofNat, mul_add, ← sub_sub_eq_add_sub]
+
+/-- A finite half-scale combination times its integer translate expands by even shifts. -/
+private theorem scaleSpan_mul_add {φ : ℝ → ℝ} (h : ℤ →₀ ℝ) (k : ℤ) (x : ℝ) :
+    scaleSpan φ h x * scaleSpan φ h (x + (k : ℝ)) =
+      ∑ j ∈ h.support, ∑ m ∈ h.support,
+        h j * h m * (scaleTranslate φ j x * scaleTranslate φ (m - 2 * k) x) := by
+  have hs : scaleSpan φ h =
+      fun y ↦ ∑ j ∈ h.support, h j * scaleTranslate φ j y := rfl
+  rw [hs]
+  dsimp
+  rw [Finset.sum_mul_sum]
+  refine Finset.sum_congr rfl fun j _ ↦ ?_
+  refine Finset.sum_congr rfl fun m _ ↦ ?_
+  rw [scaleTranslate_add φ m k x, mul_mul_mul_comm]
+
+/-- The weighted diagonal of a finitely supported mask. -/
+private theorem sum_finsupp_diag (h : ℤ →₀ ℝ) (k : ℤ) :
+    ∑ j ∈ h.support, h j * (if j = k then (1 / 2 : ℝ) else 0) = h k / 2 := by
+  have hsum :
+      ∑ j ∈ h.support, h j * (if j = k then (1 / 2 : ℝ) else 0) =
+        ∑ j ∈ h.support, if j = k then h j * (1 / 2) else 0 := by
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    by_cases hjk : j = k
+    · rw [ite_eq_left hjk, ite_eq_left hjk]
+    · rw [ite_eq_right hjk, ite_eq_right hjk, mul_zero]
+  rw [hsum, Finset.sum_ite_eq' h.support k fun j ↦ h j * (1 / 2)]
+  by_cases hmem : k ∈ h.support
+  · rw [ite_eq_left hmem]
+    exact mul_one_div (h k) 2
+  · rw [ite_eq_right hmem, Finsupp.notMem_support_iff.mp hmem, zero_div]
+
+/-- The inner product of a finite half-scale combination against one half-scale translate. -/
+private theorem integral_scaleSpan_mul_scaleTranslate {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h : ℤ →₀ ℝ) (k : ℤ) :
+    ∫ x, scaleSpan φ h x * scaleTranslate φ k x = h k / 2 := by
+  have hs : scaleSpan φ h =
+      fun x ↦ ∑ j ∈ h.support, h j * scaleTranslate φ j x := rfl
+  have hint : ∀ j ∈ h.support, Integrable
+      (fun x ↦ h j * (scaleTranslate φ j x * scaleTranslate φ k x)) volume := by
+    intro j _
+    exact (integrable_mul_of_memLp_two (memLp_scaleTranslate hL j)
+      (memLp_scaleTranslate hL k)).const_mul (h j)
+  calc
+    ∫ x, scaleSpan φ h x * scaleTranslate φ k x
+        = ∫ x, ∑ j ∈ h.support, h j * (scaleTranslate φ j x * scaleTranslate φ k x) := by
+          rw [hs]
+          refine integral_congr_ae (ae_of_all volume fun x ↦ ?_)
+          dsimp
+          rw [Finset.sum_mul]
+          refine Finset.sum_congr rfl fun j _ ↦ ?_
+          exact mul_assoc (h j) (scaleTranslate φ j x) (scaleTranslate φ k x)
+    _ = ∑ j ∈ h.support, ∫ x, h j * (scaleTranslate φ j x * scaleTranslate φ k x) :=
+          integral_finsetSum h.support hint
+    _ = ∑ j ∈ h.support, h j * ∫ x, scaleTranslate φ j x * scaleTranslate φ k x := by
+          refine Finset.sum_congr rfl fun j _ ↦ ?_
+          exact integral_const_mul (h j)
+            (fun x ↦ scaleTranslate φ j x * scaleTranslate φ k x)
+    _ = ∑ j ∈ h.support, h j * (if j = k then (1 / 2 : ℝ) else 0) := by
+          refine Finset.sum_congr rfl fun j _ ↦ ?_
+          rw [integral_scaleTranslate_mul horth j k]
+    _ = h k / 2 := sum_finsupp_diag h k
+
+/-- The half-scale translates are orthogonal to the error of the orthogonal projection. -/
+private theorem integral_sub_scaleSpan_mul_scaleTranslate {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h : ℤ →₀ ℝ) (hh : ∀ j, h j = 2 * ∫ x, φ x * scaleTranslate φ j x) (k : ℤ) :
+    ∫ x, (φ x - scaleSpan φ h x) * scaleTranslate φ k x = 0 := by
+  have hintφ : Integrable (fun x ↦ φ x * scaleTranslate φ k x) volume :=
+    integrable_mul_of_memLp_two hL (memLp_scaleTranslate hL k)
+  have hintS : Integrable (fun x ↦ scaleSpan φ h x * scaleTranslate φ k x) volume :=
+    integrable_mul_of_memLp_two (memLp_scaleSpan hL h) (memLp_scaleTranslate hL k)
+  have hI : ∫ x, φ x * scaleTranslate φ k x = h k / 2 := by
+    rw [eq_div_iff_mul_eq (by norm_num : (2 : ℝ) ≠ 0), mul_comm]
+    exact (hh k).symm
+  calc
+    ∫ x, (φ x - scaleSpan φ h x) * scaleTranslate φ k x
+        = ∫ x, φ x * scaleTranslate φ k x -
+            scaleSpan φ h x * scaleTranslate φ k x := by
+          refine integral_congr_ae (ae_of_all volume fun x ↦ ?_)
+          dsimp
+          rw [sub_mul]
+    _ = (∫ x, φ x * scaleTranslate φ k x) -
+          ∫ x, scaleSpan φ h x * scaleTranslate φ k x :=
+          integral_sub hintφ hintS
+    _ = h k / 2 - h k / 2 :=
+          congrArg₂ (fun u v ↦ u - v) hI
+            (integral_scaleSpan_mul_scaleTranslate hL horth h k)
+    _ = 0 := sub_self _
+
+/-- The projection error is orthogonal to every finite half-scale combination. -/
+private theorem integral_sub_scaleSpan_mul_scaleSpan {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h a : ℤ →₀ ℝ) (hh : ∀ j, h j = 2 * ∫ x, φ x * scaleTranslate φ j x) :
+    ∫ x, (φ x - scaleSpan φ h x) * scaleSpan φ a x = 0 := by
+  have hs : scaleSpan φ a =
+      fun x ↦ ∑ j ∈ a.support, a j * scaleTranslate φ j x := rfl
+  have hdiff : MemLp (fun x ↦ φ x - scaleSpan φ h x) 2 volume :=
+    hL.sub (memLp_scaleSpan hL h)
+  have hint : ∀ j ∈ a.support, Integrable (fun x ↦
+      a j * ((φ x - scaleSpan φ h x) * scaleTranslate φ j x)) volume := by
+    intro j _
+    exact (integrable_mul_of_memLp_two hdiff (memLp_scaleTranslate hL j)).const_mul (a j)
+  have hpoint : ∀ x, (φ x - scaleSpan φ h x) * scaleSpan φ a x =
+      ∑ j ∈ a.support, a j * ((φ x - scaleSpan φ h x) * scaleTranslate φ j x) := by
+    intro x
+    rw [hs, Finset.mul_sum]
+    refine Finset.sum_congr rfl fun j _ ↦ ?_
+    calc
+      (φ x - scaleSpan φ h x) * (a j * scaleTranslate φ j x)
+          = (φ x - scaleSpan φ h x) * a j * scaleTranslate φ j x := by rw [← mul_assoc]
+      _ = a j * (φ x - scaleSpan φ h x) * scaleTranslate φ j x := by
+            rw [mul_comm (φ x - scaleSpan φ h x) (a j)]
+      _ = a j * ((φ x - scaleSpan φ h x) * scaleTranslate φ j x) := by rw [mul_assoc]
+  calc
+    ∫ x, (φ x - scaleSpan φ h x) * scaleSpan φ a x
+        = ∑ j ∈ a.support,
+            ∫ x, a j * ((φ x - scaleSpan φ h x) * scaleTranslate φ j x) := by
+          rw [integral_congr_ae (ae_of_all volume hpoint), integral_finsetSum a.support hint]
+    _ = ∑ j ∈ a.support,
+          a j * ∫ x, (φ x - scaleSpan φ h x) * scaleTranslate φ j x := by
+          refine Finset.sum_congr rfl fun j _ ↦ ?_
+          exact integral_const_mul (a j)
+            (fun x ↦ (φ x - scaleSpan φ h x) * scaleTranslate φ j x)
+    _ = ∑ j ∈ a.support, a j * 0 := by
+          refine Finset.sum_congr rfl fun j _ ↦ ?_
+          rw [integral_sub_scaleSpan_mul_scaleTranslate hL horth h hh j]
+    _ = 0 := Finset.sum_eq_zero fun j _ ↦ mul_zero (a j)
+
+/-- Orthogonal square-integrable summands add their squared integrals. -/
+private theorem integral_sq_add_of_integral_mul_eq_zero {f g : ℝ → ℝ}
+    (hf : MemLp f 2 volume) (hg : MemLp g 2 volume) (hcross : ∫ x, f x * g x = 0) :
+    ∫ x, (f x + g x) ^ 2 = (∫ x, f x ^ 2) + ∫ x, g x ^ 2 := by
+  have hfg : Integrable (f * g) volume := integrable_mul_of_memLp_two hf hg
+  have h2 : Integrable (fun x ↦ 2 * (f x * g x)) volume := hfg.const_mul 2
+  have hf2 : Integrable (fun x ↦ f x ^ 2) volume := hf.integrable_sq
+  have hg2 : Integrable (fun x ↦ g x ^ 2) volume := hg.integrable_sq
+  have hsq : ∀ x, (f x + g x) ^ 2 = f x ^ 2 + g x ^ 2 + 2 * (f x * g x) := by
+    intro x
+    calc
+      (f x + g x) ^ 2 = f x ^ 2 + 2 * f x * g x + g x ^ 2 := by rw [add_sq]
+      _ = f x ^ 2 + 2 * (f x * g x) + g x ^ 2 := by rw [mul_assoc 2 (f x) (g x)]
+      _ = f x ^ 2 + g x ^ 2 + 2 * (f x * g x) := by
+            rw [add_right_comm (f x ^ 2) (2 * (f x * g x)) (g x ^ 2)]
+  calc
+    ∫ x, (f x + g x) ^ 2
+        = ∫ x, f x ^ 2 + g x ^ 2 + 2 * (f x * g x) :=
+          integral_congr_ae (ae_of_all volume hsq)
+    _ = (∫ x, f x ^ 2 + g x ^ 2) + ∫ x, 2 * (f x * g x) :=
+          integral_add (hf2.add hg2) h2
+    _ = (∫ x, f x ^ 2) + (∫ x, g x ^ 2) + ∫ x, 2 * (f x * g x) := by
+          rw [integral_add hf2 hg2]
+    _ = (∫ x, f x ^ 2) + (∫ x, g x ^ 2) + 2 * ∫ x, f x * g x := by
+          rw [integral_const_mul 2 (fun x ↦ f x * g x)]
+    _ = (∫ x, f x ^ 2) + ∫ x, g x ^ 2 := by rw [hcross, mul_zero, add_zero]
+
+/-- The squared distance to a half-scale combination is at least the squared projection error. -/
+private theorem integral_sq_sub_scaleSpan_le {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h a : ℤ →₀ ℝ) (hh : ∀ j, h j = 2 * ∫ x, φ x * scaleTranslate φ j x) :
+    ∫ x, (φ x - scaleSpan φ h x) ^ 2 ≤ ∫ x, (φ x - scaleSpan φ a x) ^ 2 := by
+  have hdiff : MemLp (fun x ↦ φ x - scaleSpan φ h x) 2 volume :=
+    hL.sub (memLp_scaleSpan hL h)
+  have hgap : MemLp (fun x ↦ scaleSpan φ h x - scaleSpan φ a x) 2 volume :=
+    (memLp_scaleSpan hL h).sub (memLp_scaleSpan hL a)
+  have hcross :
+      ∫ x, (φ x - scaleSpan φ h x) * (scaleSpan φ h x - scaleSpan φ a x) = 0 := by
+    have hint1 := integrable_mul_of_memLp_two hdiff (memLp_scaleSpan hL h)
+    have hint2 := integrable_mul_of_memLp_two hdiff (memLp_scaleSpan hL a)
+    have h1 := integral_sub_scaleSpan_mul_scaleSpan hL horth h h hh
+    have h2 := integral_sub_scaleSpan_mul_scaleSpan hL horth h a hh
+    calc
+      ∫ x, (φ x - scaleSpan φ h x) * (scaleSpan φ h x - scaleSpan φ a x)
+          = ∫ x, (φ x - scaleSpan φ h x) * scaleSpan φ h x -
+              (φ x - scaleSpan φ h x) * scaleSpan φ a x := by
+            refine integral_congr_ae (ae_of_all volume fun x ↦ ?_)
+            dsimp
+            rw [mul_sub]
+      _ = (∫ x, (φ x - scaleSpan φ h x) * scaleSpan φ h x) -
+            ∫ x, (φ x - scaleSpan φ h x) * scaleSpan φ a x :=
+            integral_sub hint1 hint2
+      _ = 0 - 0 := congrArg₂ (fun u v ↦ u - v) h1 h2
+      _ = 0 := sub_self (0 : ℝ)
+  have hpyth := integral_sq_add_of_integral_mul_eq_zero hdiff hgap hcross
+  have heq : ∫ x, (φ x - scaleSpan φ a x) ^ 2 =
+      (∫ x, (φ x - scaleSpan φ h x) ^ 2) +
+        ∫ x, (scaleSpan φ h x - scaleSpan φ a x) ^ 2 := by
+    rw [← hpyth]
+    refine integral_congr_ae (ae_of_all volume fun x ↦ ?_)
+    dsimp
+    rw [sub_add_sub_cancel (φ x) (scaleSpan φ h x) (scaleSpan φ a x)]
+  rw [heq]
+  exact le_add_of_nonneg_right (integral_nonneg fun x ↦ sq_nonneg _)
+
+/-- Comparing squared integrals compares the `L²` seminorms. -/
+private theorem eLpNorm_two_le_of_integral_sq_le {f g : ℝ → ℝ}
+    (hf : MemLp f 2 volume) (hg : MemLp g 2 volume)
+    (hle : ∫ x, f x ^ 2 ≤ ∫ x, g x ^ 2) :
+    eLpNorm f 2 volume ≤ eLpNorm g 2 volume := by
+  rw [hf.eLpNorm_eq_integral_rpow_norm (by norm_num : (2 : ℝ≥0∞) ≠ 0) ENNReal.ofNat_ne_top,
+    hg.eLpNorm_eq_integral_rpow_norm (by norm_num : (2 : ℝ≥0∞) ≠ 0) ENNReal.ofNat_ne_top]
+  refine ENNReal.ofReal_le_ofReal ?_
+  have hsq : ∀ {u : ℝ → ℝ} (x : ℝ), ‖u x‖ ^ (2 : ℝ≥0∞).toReal = u x ^ 2 := by
+    intro u x
+    rw [ENNReal.toReal_ofNat, Real.norm_eq_abs, Real.rpow_two, sq_abs]
+  have hintf : ∫ x, ‖f x‖ ^ (2 : ℝ≥0∞).toReal = ∫ x, f x ^ 2 :=
+    integral_congr_ae (ae_of_all volume fun x ↦ hsq x)
+  have hintg : ∫ x, ‖g x‖ ^ (2 : ℝ≥0∞).toReal = ∫ x, g x ^ 2 :=
+    integral_congr_ae (ae_of_all volume fun x ↦ hsq x)
+  have hbase : 0 ≤ ∫ x, ‖f x‖ ^ (2 : ℝ≥0∞).toReal := by
+    rw [hintf]
+    exact integral_nonneg fun x ↦ sq_nonneg (f x)
+  refine Real.rpow_le_rpow hbase ?_ ?_
+  · rw [hintf, hintg]
+    exact hle
+  · rw [ENNReal.toReal_ofNat]
+    exact inv_nonneg.mpr (by norm_num)
+
+/-- An `L²` seminorm strictly below every positive real threshold vanishes. -/
+private theorem eLpNorm_eq_zero_of_forall_lt {f : ℝ → ℝ} (hf : MemLp f 2 volume)
+    (hlt : ∀ ε > (0 : ℝ), eLpNorm f 2 volume < ENNReal.ofReal ε) :
+    eLpNorm f 2 volume = 0 := by
+  have hne : eLpNorm f 2 volume ≠ ∞ := hf.eLpNorm_ne_top
+  have hto : (eLpNorm f 2 volume).toReal = 0 := by
+    refine le_antisymm ?_ ENNReal.toReal_nonneg
+    by_contra hgt
+    have hpos : 0 < (eLpNorm f 2 volume).toReal := not_le.mp hgt
+    have hlt' : eLpNorm f 2 volume < ENNReal.ofReal (eLpNorm f 2 volume).toReal := hlt _ hpos
+    rw [ENNReal.ofReal_toReal hne] at hlt'
+    exact lt_irrefl _ hlt'
+  rw [← ENNReal.ofReal_toReal hne, hto, ENNReal.ofReal_zero]
+
+/-- Integer orthonormality, written as an inner product against a translate. -/
+private theorem integral_translate_orthonormal {φ : ℝ → ℝ}
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0) (k : ℤ) :
+    ∫ x, φ x * φ (x + (k : ℝ)) = if k = 0 then 1 else 0 := by
+  have h0 := horth 0 (-k)
+  have hint :
+      ∫ x, φ (x - (0 : ℤ)) * φ (x - ((-k : ℤ) : ℝ)) =
+        ∫ x, φ x * φ (x + (k : ℝ)) := by
+    refine integral_congr_ae (ae_of_all volume fun x ↦ ?_)
+    dsimp
+    have hx0 : x - ((0 : ℤ) : ℝ) = x := by
+      rw [Int.cast_zero]
+      exact sub_zero x
+    have hxk : x - ((-k : ℤ) : ℝ) = x + (k : ℝ) := by
+      rw [Int.cast_neg, sub_neg_eq_add]
+    rw [hx0, hxk]
+  rw [hint] at h0
+  have hif :
+      (if (0 : ℤ) = -k then (1 : ℝ) else 0) = if k = 0 then 1 else 0 := by
+    by_cases hk0 : k = 0
+    · have hze : (0 : ℤ) = -k := by rw [hk0, neg_zero]
+      rw [ite_eq_left hze, ite_eq_left hk0]
+    · have hne : (0 : ℤ) ≠ -k := by
+        intro hze
+        exact hk0 (neg_eq_zero.mp hze.symm)
+      rw [ite_eq_right hne, ite_eq_right hk0]
+  rw [hif] at h0
+  exact h0
+
+/-- Every finite mask has the even-shift integral identity of a half-scale combination. -/
+private theorem integral_scaleSpan_mul_shift {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h : ℤ →₀ ℝ) (k : ℤ) :
+    ∫ x, scaleSpan φ h x * scaleSpan φ h (x + (k : ℝ)) =
+      (1 / 2) * ∑ j ∈ h.support, h j * h (j + 2 * k) := by
+  have hint : ∀ j ∈ h.support, ∀ m ∈ h.support, Integrable (fun x ↦ h j * h m *
+      (scaleTranslate φ j x * scaleTranslate φ (m - 2 * k) x)) volume := by
+    intro j _ m _
+    exact (integrable_mul_of_memLp_two (memLp_scaleTranslate hL j)
+      (memLp_scaleTranslate hL (m - 2 * k))).const_mul (h j * h m)
+  have hintInner : ∀ j ∈ h.support, Integrable (fun x ↦ ∑ m ∈ h.support, h j * h m *
+      (scaleTranslate φ j x * scaleTranslate φ (m - 2 * k) x)) volume := by
+    intro j hj
+    exact integrable_finsetSum h.support fun m hm ↦ hint j hj m hm
+  calc
+    ∫ x, scaleSpan φ h x * scaleSpan φ h (x + (k : ℝ))
+        = ∫ x, ∑ j ∈ h.support, ∑ m ∈ h.support, h j * h m *
+            (scaleTranslate φ j x * scaleTranslate φ (m - 2 * k) x) :=
+          integral_congr_ae (ae_of_all volume fun x ↦ scaleSpan_mul_add h k x)
+    _ = ∑ j ∈ h.support, ∑ m ∈ h.support, ∫ x, h j * h m *
+          (scaleTranslate φ j x * scaleTranslate φ (m - 2 * k) x) := by
+          rw [integral_finsetSum h.support hintInner]
+          refine Finset.sum_congr rfl fun j hj ↦ ?_
+          exact integral_finsetSum h.support fun m hm ↦ hint j hj m hm
+    _ = ∑ j ∈ h.support, ∑ m ∈ h.support,
+          h j * h m * (if j = m - 2 * k then (1 / 2 : ℝ) else 0) := by
+          refine Finset.sum_congr rfl fun j _ ↦ Finset.sum_congr rfl fun m _ ↦ ?_
+          rw [integral_const_mul,
+            integral_scaleTranslate_mul horth j (m - 2 * k)]
+    _ = (1 / 2) * ∑ j ∈ h.support, h j * h (j + 2 * k) := sum_finsupp_evenShift_sq h k
+
+/-- Orthonormality of the scaling function yields the even-shift mask identities. -/
+private theorem sum_refinementMask_even {φ : ℝ → ℝ} (hL : MemLp φ 2 volume)
+    (horth : ∀ j k : ℤ, (∫ x, φ (x - j) * φ (x - k)) = if j = k then 1 else 0)
+    (h : ℤ →₀ ℝ) (hae : φ =ᵐ[volume] scaleSpan φ h) (k : ℤ) :
+    ∑ j ∈ h.support, h j * h (j + 2 * k) = if k = 0 then 2 else 0 := by
+  have hshift : (fun x ↦ φ (x + (k : ℝ))) =ᵐ[volume]
+      fun x ↦ scaleSpan φ h (x + (k : ℝ)) := by
+    simpa [Function.comp_def] using
+      (measurePreserving_add_right volume (k : ℝ)).quasiMeasurePreserving.ae_eq_comp hae
+  have hprod : (fun x ↦ φ x * φ (x + (k : ℝ))) =ᵐ[volume]
+      fun x ↦ scaleSpan φ h x * scaleSpan φ h (x + (k : ℝ)) := hae.mul hshift
+  have hhalf : (1 / 2) * ∑ j ∈ h.support, h j * h (j + 2 * k) =
+      if k = 0 then 1 else 0 := by
+    rw [← integral_scaleSpan_mul_shift hL horth h k, ← integral_congr_ae hprod]
+    exact integral_translate_orthonormal horth k
+  calc
+    ∑ j ∈ h.support, h j * h (j + 2 * k)
+        = 2 * ((1 / 2) * ∑ j ∈ h.support, h j * h (j + 2 * k)) := by
+          rw [← mul_assoc, mul_one_div_cancel (by norm_num : (2 : ℝ) ≠ 0), one_mul]
+    _ = 2 * (if k = 0 then 1 else 0) := by rw [hhalf]
+    _ = if k = 0 then 2 else 0 := by
+          by_cases hk : k = 0
+          · rw [ite_eq_left hk, ite_eq_left hk, mul_one]
+          · rw [ite_eq_right hk, ite_eq_right hk, mul_zero]
+
 /-- **Gap 11.15.** A compactly supported square-integrable scaling function whose integer
 translates are orthonormal and which lies in the closed span of its half-scale translates
 `φ (2 · - j)` has a finite refinement mask and the even-shift quadrature identities.
@@ -57,7 +600,32 @@ theorem exists_finite_refinementMask (φ : ℝ → ℝ) (hφ : HasCompactSupport
     ∃ h : ℤ →₀ ℝ,
       (∀ᵐ x : ℝ ∂volume, φ x = ∑ j ∈ h.support, h j * scaleTranslate φ j x) ∧
       ∀ k : ℤ, ∑ j ∈ h.support, h j * h (j + 2 * k) = if k = 0 then 2 else 0 := by
-  sorry
+  let coeff : ℤ → ℝ := fun j ↦ 2 * ∫ x, φ x * scaleTranslate φ j x
+  have hfin : (Function.support coeff).Finite := finite_support_refinementCoeff φ hφ
+  let h : ℤ →₀ ℝ := Finsupp.ofSupportFinite coeff hfin
+  have hh : ∀ j, h j = 2 * ∫ x, φ x * scaleTranslate φ j x := fun j ↦
+    congrFun (Finsupp.ofSupportFinite_coe (f := coeff) (hf := hfin)) j
+  have hdiff : MemLp (fun x ↦ φ x - scaleSpan φ h x) 2 volume :=
+    hL.sub (memLp_scaleSpan hL h)
+  have hsmall : ∀ ε > (0 : ℝ),
+      eLpNorm (fun x ↦ φ x - scaleSpan φ h x) 2 volume < ENNReal.ofReal ε := by
+    intro ε hε
+    obtain ⟨a, ha⟩ := hspan ε hε
+    have hle := integral_sq_sub_scaleSpan_le hL horth h a hh
+    have hnorm :=
+      eLpNorm_two_le_of_integral_sq_le hdiff (hL.sub (memLp_scaleSpan hL a)) hle
+    have ha' :
+        eLpNorm (fun x ↦ φ x - scaleSpan φ a x) 2 volume < ENNReal.ofReal ε := by
+      simpa [scaleSpan] using ha
+    exact hnorm.trans_lt ha'
+  have hzero := eLpNorm_eq_zero_of_forall_lt hdiff hsmall
+  have hae : φ =ᵐ[volume] scaleSpan φ h := by
+    have hae0 := (eLpNorm_eq_zero_iff (by norm_num : (2 : ℝ≥0∞) ≠ 0)).mp hzero
+    filter_upwards [hae0] with x hx
+    exact sub_eq_zero.mp hx
+  refine ⟨h, ?_, fun k ↦ sum_refinementMask_even hL horth h hae k⟩
+  filter_upwards [hae] with x hx
+  simpa [scaleSpan] using hx
 
 /-- **Gap 11.16.** The compactly supported Daubechies scaling mask produces a
 unit-integral scaling function and a wavelet with the specified vanishing moments. -/

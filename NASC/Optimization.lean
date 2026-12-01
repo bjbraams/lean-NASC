@@ -28,6 +28,16 @@ import Mathlib.Analysis.Normed.Operator.Banach
 import Mathlib.LinearAlgebra.FiniteDimensional.Basic
 import Mathlib.LinearAlgebra.Finsupp.LinearCombination
 import Mathlib.Topology.Algebra.Module.FiniteDimension
+import Mathlib.Analysis.InnerProductSpace.Convex
+import Mathlib.Analysis.Normed.Group.Bounded
+import Mathlib.Tactic.Module
+import Mathlib.Topology.Algebra.InfiniteSum.Ring
+import Mathlib.Topology.Order.MonotoneConvergence
+import TauCeti.Analysis.Convex.Uniform.Basic
+import TauCeti.Analysis.Normed.Module.Dual.Reflexive.WeakCompact
+import TauCeti.Analysis.Normed.Module.WeakSpace.Bounded
+import TauCeti.Analysis.Normed.Module.WeakSpace.SeqCompact
+import TauCeti.Topology.Algebra.Module.WeakSpace
 
 /-!
 # Numerical optimization
@@ -59,6 +69,7 @@ duality. See section 9 of the gap catalogue.
   marginals of equal mass, derived from TauCeti's `TauCeti.exists_cost_eq_finiteDualValue`.
 
 The gradient descent estimate uses TauCeti's supporting-plane bound for a convex function.
+Krasnosel'skiĭ--Mann convergence uses TauCeti's Milman--Pettis theorem and weak compactness.
 -/
 
 public section
@@ -1122,6 +1133,155 @@ theorem isSpanFirstOrder_iff {f : H → ℝ} {x : ℕ → H} :
   unfold IsSpanFirstOrder
   exact Iff.rfl
 
+private theorem norm_sq_affine (a b : H) (t : ℝ) :
+    ‖(1 - t) • a + t • b‖ ^ 2 =
+      (1 - t) * ‖a‖ ^ 2 + t * ‖b‖ ^ 2 - t * (1 - t) * ‖a - b‖ ^ 2 := by
+  have hsq (c : ℝ) (v : H) : ‖c • v‖ ^ 2 = c ^ 2 * ‖v‖ ^ 2 := by
+    rw [norm_smul, mul_pow, Real.norm_eq_abs, sq_abs]
+  rw [norm_add_sq_real, hsq (1 - t) a, hsq t b, real_inner_smul_left, real_inner_smul_right,
+    norm_sub_sq_real]; ring
+/-- A convex step toward a nonexpansive image is Fejér monotone about a fixed point. -/
+private theorem norm_sq_kmStep_le {T : H → H} {D : Set H} (hLip : LipschitzOnWith 1 T D)
+    {x p : H} (hx : x ∈ D) (hp : p ∈ D) (hTp : T p = p) {t : ℝ} (ht : t ∈ Icc (0 : ℝ) 1) :
+    ‖x + t • (T x - x) - p‖ ^ 2 ≤ ‖x - p‖ ^ 2 - t * (1 - t) * ‖T x - x‖ ^ 2 := by
+  have hcomb : (1 - t) • (x - p) + t • (T x - p) = x + t • (T x - x) - p := by module
+  have hdist : ‖T x - p‖ ≤ ‖x - p‖ := by
+    simpa only [hTp, NNReal.coe_one, one_mul, dist_eq_norm] using hLip.dist_le_mul x hx p hp
+  rw [← hcomb, norm_sq_affine, sub_sub_sub_cancel_right, norm_sub_rev x (T x)]
+  nlinarith [pow_le_pow_left₀ (norm_nonneg _) hdist 2, ht.1, ht.2]
+/-- The residual of a nonexpansive map does not increase along a convex step. -/
+private theorem norm_kmResidual_le {T : H → H} {D : Set H} (hcv : Convex ℝ D)
+    (hT : MapsTo T D D) (hLip : LipschitzOnWith 1 T D) {x : H} (hx : x ∈ D) {t : ℝ}
+    (ht : t ∈ Icc (0 : ℝ) 1) :
+    ‖x + t • (T x - x) - T (x + t • (T x - x))‖ ≤ ‖x - T x‖ := by
+  set x' := x + t • (T x - x)
+  have hx' : x' ∈ D := hcv.add_smul_sub_mem hx (hT hx) ht
+  have hdecomp : x' - T x' = (1 - t) • (x - T x) + (T x - T x') := by dsimp only [x']; module
+  have hsub : x - x' = t • (x - T x) := by dsimp only [x']; module
+  have hn : ‖(1 - t) • (x - T x)‖ = (1 - t) * ‖x - T x‖ := by
+    rw [norm_smul, Real.norm_eq_abs, abs_of_nonneg (sub_nonneg.mpr ht.2)]
+  have hTle : ‖T x - T x'‖ ≤ ‖x - x'‖ := by
+    simpa only [NNReal.coe_one, one_mul, dist_eq_norm] using hLip.dist_le_mul x hx x' hx'
+  have hstep : ‖x - x'‖ = t * ‖x - T x‖ := by
+    rw [hsub, norm_smul, Real.norm_eq_abs, abs_of_nonneg ht.1]
+  rw [hdecomp]
+  exact (norm_add_le _ _).trans (by rw [hn]; linarith [hTle.trans_eq hstep])
+/-- Antitone nonnegative sequences with summable weighted squares vanish if the weights diverge. -/
+private theorem tendsto_zero_of_antitone_of_not_summable {a b : ℕ → ℝ} (ha : ∀ k, 0 ≤ a k)
+    (hb : Antitone b) (hb0 : ∀ k, 0 ≤ b k) (hsum : Summable fun k ↦ a k * b k ^ 2)
+    (hdiv : ¬ Summable a) : Tendsto b atTop (nhds 0) := by
+  have hL := tendsto_atTop_ciInf hb ⟨0, by rintro _ ⟨k, rfl⟩; exact hb0 k⟩
+  set L := ⨅ k, b k
+  by_contra hne
+  have hsq (k) : L ^ 2 * a k ≤ a k * b k ^ 2 :=
+    (mul_le_mul_of_nonneg_right
+        (pow_le_pow_left₀ (ge_of_tendsto' hL hb0) (hb.le_of_tendsto hL k) 2) (ha k)).trans_eq
+      (mul_comm _ _)
+  exact hdiv ((summable_mul_left_iff (pow_ne_zero 2 (fun h ↦ hne (h ▸ hL)))).mp
+    (Summable.of_nonneg_of_le (fun k ↦ mul_nonneg (sq_nonneg _) (ha k)) hsq hsum))
+private theorem tendsto_inner_sub_of_toWeakSpace {u : ℕ → H} {a v : H}
+    (hu : Tendsto (fun n ↦ toWeakSpace ℝ H (u n)) atTop (nhds (toWeakSpace ℝ H a))) :
+    Tendsto (fun n ↦ inner ℝ (u n - a) v) atTop (nhds 0) := by
+  exact (by simpa only [InnerProductSpace.toDual_apply_apply, sub_self, ← inner_sub_right] using
+      ((TauCeti.tendsto_toWeakSpace_iff_forall_eval_tendsto.mp hu)
+        (InnerProductSpace.toDual ℝ H v)).sub (tendsto_const_nhds (x := inner ℝ v a)) :
+    Tendsto (fun n ↦ inner ℝ v (u n - a)) atTop (nhds 0)).congr
+    fun n ↦ real_inner_comm (u n - a) v
+/-- A weak limit of a nonexpansive orbit with vanishing residual is a fixed point. -/
+private theorem fixedPoint_of_tendsto_toWeakSpace_of_residual {T : H → H} {D : Set H}
+    (hD : IsClosed D) (hcv : Convex ℝ D) (hLip : LipschitzOnWith 1 T D) {u : ℕ → H}
+    (hu : ∀ n, u n ∈ D) (hres : Tendsto (fun n ↦ T (u n) - u n) atTop (nhds 0)) {z : H}
+    (hweak : Tendsto (fun n ↦ toWeakSpace ℝ H (u n)) atTop (nhds (toWeakSpace ℝ H z))) :
+    z ∈ D ∧ T z = z := by
+  have hclosed : IsClosed (toWeakSpace ℝ H '' D) := by
+    rw [← hD.closure_eq, hcv.toWeakSpace_closure ℝ]; exact isClosed_closure
+  obtain ⟨_, hz', heq⟩ := hclosed.mem_of_tendsto hweak
+    (Eventually.of_forall fun n ↦ mem_image_of_mem _ (hu n))
+  have hzD : z ∈ D := (toWeakSpace ℝ H).injective heq ▸ hz'
+  set d := z - T z; set r := fun n ↦ T (u n) - u n
+  have hr : Tendsto r atTop (nhds 0) := by simpa only [r] using hres
+  have hpt (n : ℕ) : (u n - z) + (r n + d) = T (u n) - T z := by dsimp only [d, r]; abel
+  obtain ⟨C, hC⟩ := isBounded_iff_forall_norm_le.mp hweak.isBounded_range_of_toWeakSpace
+  have hbd (n : ℕ) : ‖u n - z‖ ≤ C + ‖z‖ :=
+    (norm_sub_le _ _).trans (add_le_add (hC _ (mem_range_self n)) le_rfl)
+  have hr0 : Tendsto (fun n ↦ inner ℝ (u n - z) (r n)) atTop (nhds 0) :=
+    tendsto_zero_iff_norm_tendsto_zero.mpr (squeeze_zero (fun _ ↦ norm_nonneg _) (fun n ↦ by
+      simpa only [Real.norm_eq_abs] using (abs_real_inner_le_norm (u n - z) (r n)).trans
+        (mul_le_mul_of_nonneg_right (hbd n) (norm_nonneg _))) (by
+      simpa only [norm_zero, mul_zero] using (hr.norm.const_mul (C + ‖z‖))))
+  have hcross0 : Tendsto (fun n ↦ 2 * inner ℝ (u n - z) (r n + d)) atTop (nhds 0) := by
+    simpa only [mul_zero, add_zero] using ((hr0.const_mul 2).add
+      ((tendsto_inner_sub_of_toWeakSpace hweak).const_mul 2)).congr fun n ↦ by
+        rw [← mul_add, ← inner_add_right]
+  have hsq (n : ℕ) : ‖r n + d‖ ^ 2 + 2 * inner ℝ (u n - z) (r n + d) ≤ 0 := by
+    have hle : ‖(u n - z) + (r n + d)‖ ≤ ‖u n - z‖ := by
+      simpa only [hpt n, NNReal.coe_one, one_mul, dist_eq_norm] using
+        hLip.dist_le_mul (u n) (hu n) z hzD
+    linarith [norm_add_sq_real (u n - z) (r n + d), pow_le_pow_left₀ (norm_nonneg _) hle 2]
+  have hlim := ((hr.add (tendsto_const_nhds (x := d))).norm.pow 2).add hcross0
+  exact ⟨hzD, (sub_eq_zero.mp (by simpa only [d] using norm_eq_zero.mp ((sq_eq_zero_iff).mp
+    (le_antisymm (le_of_tendsto' (by simpa only [zero_add, add_zero] using hlim) hsq)
+      (sq_nonneg ‖d‖))))).symm⟩
+/-- Weak cluster points of an orbit with convergent squared distances coincide. -/
+private theorem eq_of_weakCluster_of_tendsto_norm_sq {u : ℕ → H} {a b : H} {La Lb : ℝ}
+    (ha : Tendsto (fun n ↦ ‖u n - a‖ ^ 2) atTop (nhds La))
+    (hb : Tendsto (fun n ↦ ‖u n - b‖ ^ 2) atTop (nhds Lb)) {φ ψ : ℕ → ℕ}
+    (hφ : Tendsto φ atTop atTop) (hψ : Tendsto ψ atTop atTop)
+    (hwa : Tendsto (fun n ↦ toWeakSpace ℝ H (u (φ n))) atTop (nhds (toWeakSpace ℝ H a)))
+    (hwb : Tendsto (fun n ↦ toWeakSpace ℝ H (u (ψ n))) atTop (nhds (toWeakSpace ℝ H b))) :
+    a = b := by
+  have aux {c d : H} {Lc Ld : ℝ} {ρ : ℕ → ℕ}
+      (hc : Tendsto (fun n ↦ ‖u n - c‖ ^ 2) atTop (nhds Lc))
+      (hd : Tendsto (fun n ↦ ‖u n - d‖ ^ 2) atTop (nhds Ld)) (hρ : Tendsto ρ atTop atTop)
+      (hw : Tendsto (fun n ↦ toWeakSpace ℝ H (u (ρ n))) atTop (nhds (toWeakSpace ℝ H c))) :
+      Ld = Lc + ‖c - d‖ ^ 2 := tendsto_nhds_unique (hd.comp hρ) <| by
+    simpa only [add_zero, mul_zero] using
+      (((hc.comp hρ).add (tendsto_const_nhds (x := ‖c - d‖ ^ 2))).add
+        ((tendsto_inner_sub_of_toWeakSpace (v := c - d) hw).const_mul 2)).congr fun n ↦ by
+          simp only [Function.comp_apply]
+          have hx : u (ρ n) - d = (u (ρ n) - c) + (c - d) := by abel
+          rw [hx, norm_add_sq_real, add_right_comm]
+  have hLb := aux ha hb hφ hwa
+  have hLa := aux hb ha hψ hwb
+  rw [norm_sub_rev] at hLa
+  exact sub_eq_zero.mp (norm_eq_zero.mp ((sq_eq_zero_iff).mp (by linarith)))
+/-- Orbit membership, residual vanishing, and convergence of squared distances to fixed points. -/
+private theorem km_iterate_control (T : H → H) (D : Set H) (s : ℕ → ℝ) (x : ℕ → H)
+    (hcv : Convex ℝ D) (hT : MapsTo T D D) (hLip : LipschitzOnWith 1 T D) (hx : x 0 ∈ D)
+    (hs : ∀ k, s k ∈ Icc (0 : ℝ) 1) (hsum : ¬ Summable fun k ↦ s k * (1 - s k))
+    (hstep : ∀ k, x (k + 1) = x k + s k • (T (x k) - x k)) (p : H) (hp : p ∈ D)
+    (hpT : T p = p) : (∀ k, x k ∈ D) ∧ Tendsto (fun k ↦ T (x k) - x k) atTop (nhds 0) ∧
+      (∀ k, ‖x k - p‖ ≤ ‖x 0 - p‖) ∧ ∀ q, q ∈ D → T q = q →
+        Tendsto (fun k ↦ ‖x k - q‖ ^ 2) atTop (nhds (⨅ k, ‖x k - q‖ ^ 2)) := by
+  have hmem : ∀ k, x k ∈ D := by
+    intro k; induction k with
+    | zero => exact hx
+    | succ k ih => simpa only [hstep k] using hcv.add_smul_sub_mem ih (hT ih) (hs k)
+  have hfejer {q : H} (hq : q ∈ D) (hqT : T q = q) (k : ℕ) : ‖x (k + 1) - q‖ ^ 2 ≤
+      ‖x k - q‖ ^ 2 - s k * (1 - s k) * ‖T (x k) - x k‖ ^ 2 := by
+    simpa only [← hstep k] using norm_sq_kmStep_le hLip (hmem k) hq hqT (hs k)
+  have ha (k : ℕ) : 0 ≤ s k * (1 - s k) := mul_nonneg (hs k).1 (sub_nonneg.mpr (hs k).2)
+  have hdrop {q : H} (hq : q ∈ D) (hqT : T q = q) (k : ℕ) :
+      ‖x (k + 1) - q‖ ^ 2 ≤ ‖x k - q‖ ^ 2 := by
+    linarith [hfejer hq hqT k, mul_nonneg (ha k) (sq_nonneg ‖T (x k) - x k‖)]
+  have hresLe (k : ℕ) : ‖T (x (k + 1)) - x (k + 1)‖ ≤ ‖T (x k) - x k‖ := by
+    have h := by simpa only [← hstep k] using norm_kmResidual_le hcv hT hLip (hmem k) (hs k)
+    rwa [norm_sub_rev (x (k + 1)) (T (x (k + 1))), norm_sub_rev (x k) (T (x k))] at h
+  have hsumsq : Summable fun k ↦ s k * (1 - s k) * ‖T (x k) - x k‖ ^ 2 :=
+    summable_of_sum_range_le (fun k ↦ mul_nonneg (ha k) (sq_nonneg _)) fun n ↦ by
+      calc ∑ k ∈ Finset.range n, s k * (1 - s k) * ‖T (x k) - x k‖ ^ 2
+          ≤ ∑ k ∈ Finset.range n, (‖x k - p‖ ^ 2 - ‖x (k + 1) - p‖ ^ 2) :=
+            Finset.sum_le_sum fun k _ ↦ by linarith [hfejer hp hpT k]
+        _ = ‖x 0 - p‖ ^ 2 - ‖x n - p‖ ^ 2 := Finset.sum_range_sub' (fun k ↦ ‖x k - p‖ ^ 2) n
+        _ ≤ ‖x 0 - p‖ ^ 2 := by linarith [sq_nonneg ‖x n - p‖]
+  have hres : Tendsto (fun k ↦ T (x k) - x k) atTop (nhds 0) :=
+    tendsto_zero_iff_norm_tendsto_zero.mpr (tendsto_zero_of_antitone_of_not_summable ha
+      (antitone_nat_of_succ_le hresLe) (fun _ ↦ norm_nonneg _) hsumsq hsum)
+  have hball (k : ℕ) : ‖x k - p‖ ≤ ‖x 0 - p‖ :=
+    (antitone_nat_of_succ_le fun j ↦ le_of_sq_le_sq (hdrop hp hpT j) (norm_nonneg (x j - p)))
+      (Nat.zero_le k)
+  exact ⟨hmem, hres, hball, fun q hq hqT ↦ tendsto_atTop_ciInf
+    (antitone_nat_of_succ_le (hdrop hq hqT)) ⟨0, by rintro _ ⟨k, rfl⟩; exact sq_nonneg _⟩⟩
 /-- **Gap 9.12.** Krasnosel'skiĭ--Mann convergence for a closed convex invariant
 set and a divergent relaxation budget. The limit is characterized by scalar products. -/
 theorem exists_weakLimit_krasnoselskiiMann (T : H → H) (D : Set H) (s : ℕ → ℝ) (x : ℕ → H)
@@ -1132,7 +1292,28 @@ theorem exists_weakLimit_krasnoselskiiMann (T : H → H) (D : Set H) (s : ℕ �
     ∃ z ∈ D, T z = z ∧
       Tendsto (fun k ↦ T (x k) - x k) atTop (nhds 0) ∧
       ∀ y, Tendsto (fun k ↦ inner ℝ y (x k)) atTop (nhds (inner ℝ y z)) := by
-  sorry
+  obtain ⟨p, hp, hpT⟩ := hfix
+  obtain ⟨hmem, hres, hball, hsq⟩ :=
+    km_iterate_control T D s x hcv hT hLip hx hs hsum hstep p hp hpT
+  have hK := TauCeti.isCompact_toWeakSpace_closedBall
+    (TauCeti.surjective_inclusionInDoubleDual_of_uniformConvexSpace (𝕜 := ℝ) (E := H)) p ‖x 0 - p‖
+  obtain ⟨-, ⟨z, -, rfl⟩, φ, hφ, hlim⟩ := TauCeti.isSeqCompact_toWeakSpace_of_isCompact hK
+    (x := fun n ↦ toWeakSpace ℝ H (x n)) fun n ↦ mem_image_of_mem _
+      (Metric.mem_closedBall.mpr (by rw [dist_eq_norm]; exact hball n))
+  have hz := fixedPoint_of_tendsto_toWeakSpace_of_residual hD hcv hLip (fun n ↦ hmem (φ n))
+    (hres.comp hφ.tendsto_atTop) hlim
+  refine ⟨z, hz.1, hz.2, hres, fun y ↦ tendsto_of_subseq_tendsto fun ns hns ↦ ?_⟩
+  obtain ⟨-, ⟨z', -, rfl⟩, ψ, hψ, hlim'⟩ := TauCeti.isSeqCompact_toWeakSpace_of_isCompact hK
+    (x := fun n ↦ toWeakSpace ℝ H (x (ns n))) fun n ↦ mem_image_of_mem _
+      (Metric.mem_closedBall.mpr (by rw [dist_eq_norm]; exact hball (ns n)))
+  have hidx := hns.comp hψ.tendsto_atTop
+  have hz' := fixedPoint_of_tendsto_toWeakSpace_of_residual hD hcv hLip (fun n ↦ hmem (ns (ψ n)))
+    (hres.comp hidx) hlim'
+  have heq : z' = z := (eq_of_weakCluster_of_tendsto_norm_sq (hsq z hz.1 hz.2)
+    (hsq z' hz'.1 hz'.2) hφ.tendsto_atTop hidx hlim hlim').symm
+  have hy := (TauCeti.tendsto_toWeakSpace_iff_forall_eval_tendsto.mp hlim')
+    (InnerProductSpace.toDual ℝ H y)
+  exact ⟨ψ, by simpa only [InnerProductSpace.toDual_apply_apply, heq] using hy⟩
 
 /-- **Gap 9.9.** Accelerated proximal gradient converges at the inverse-square
 objective rate. The proximal objective retains its extended-valued domain. -/
