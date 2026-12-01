@@ -595,9 +595,8 @@ section 16 and the Eckart–Young theorem in section 6.
   supremum in (ii) is over a bounded set only for small $\varepsilon$; state it as an `ℝ≥0∞`-valued
   `⨆` or restrict to $\varepsilon\|A^{-1}\|a<1$ to avoid the junk value of a real `sSup`. Statable
   at the pins with `exists_dual_vector`. NASC, over `RCLike 𝕜`: `norm_sub_le_of_perturbed_eq` (i),
-  proved; `tendsto_sSup_norm_sub_div_of_perturbation` (ii), `sorry`, which uses a real `sSup` over a
-  set that is unbounded for large $\varepsilon$ (harmless in the limit, but the `ℝ≥0∞` form is
-  safer); (iii) not stated.
+  proved; `tendsto_sSup_norm_sub_div_of_perturbation` proves (ii) using a real `sSup` and
+  bounding the admissible set for all sufficiently small positive $\varepsilon$.
 
 * **2.5. Normwise backward error (Rigal–Gaches).** Let $A\in\mathbb
   R^{n\times n}$, $b,y\in\mathbb R^n$, $E\in\mathbb R^{n\times n}$ and
@@ -716,7 +715,7 @@ section 16 and the Eckart–Young theorem in section 6.
   Birkhoff's theorem on doubly stochastic matrices, which Mathlib has (`doublyStochastic` and its
   extreme points), and the unitary diagonalization of normal matrices. A non-normal counterexample
   makes a useful negative control. Statable at the pins. NASC:
-  `NASC.exists_perm_sum_norm_sq_le_of_isStarNormal` (`NASC/Conditioning.lean`) proves the
+  `NASC.exists_perm_sum_norm_sq_le_of_isStarNormal` (`NASC/Conditioning/Perturbation.lean`) proves the
   squared Frobenius-norm bound for normal matrices.
 
 * **2.12. Gershgorin theorem.** Let $A=(a_{ij})\in\mathbb C^{n\times n}$ and
@@ -1391,7 +1390,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   matched to `eigs` entrywise, not as a multiset, to express the order; for
   $n=0$ all conjuncts are trivial. Everything is statable at the pins; (iii)
   depends on the block predicate. NASC: `NASC.exists_schur_of_roots`
-  (EigenvalueMethods.lean) states (i), `sorry`.
+  (`NASC/EigenvalueMethods/DecompositionsAndIteration.lean`) states (i), `sorry`.
 
 * **4.3. Singular value decomposition.** For every
   $A\in\mathbb C^{m\times n}$, with $p=\min\{m,n\}$, there are unitary
@@ -1428,7 +1427,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   `LinearMap.exists_orthonormal_eq_sum_singularValues_smul_rankOne`. The
   rectangular diagonal `Σ : Matrix (Fin m) (Fin n) ℝ` with `Σ i j = σ_i` for
   `i.val = j.val` and `0` otherwise is NASC's `singularValueDiagonal A`
-  (Conditioning.lean). Conjunct: there are `U ∈ unitary (Matrix (Fin m) (Fin m) 𝕜)`
+  (`NASC/Conditioning/Perturbation.lean`). Conjunct: there are `U ∈ unitary (Matrix (Fin m) (Fin m) 𝕜)`
   and `V ∈ unitary (Matrix (Fin n) (Fin n) 𝕜)` with `Uᴴ * A * V` equal to the
   diagonal; over `𝕜 = ℝ`, `unitary` is the orthogonal group, so one statement
   over `RCLike 𝕜` covers both fields. Pitfall: `singularValues` is a
@@ -1437,7 +1436,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   `Fin.val`. Statable at the pins; extend the orthonormal families of the
   rank-one expansion to bases with `Orthonormal.exists_orthonormalBasis_extension`.
   NASC: `NASC.exists_unitary_conjTranspose_mul_eq_singularValueDiagonal`
-  (EigenvalueMethods.lean), proved.
+  (`NASC/EigenvalueMethods/DecompositionsAndIteration.lean`), proved.
 
 ### Vector iterations
 
@@ -1487,7 +1486,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   `powerStep` returns `0` when `A x = 0`, so the conclusion must include that
   every iterate has norm $1$; the "$\pm q_J$" of (iv) is false for a complex
   shift. Statable at the pins. NASC: `NASC.exists_phase_norm_powerStep_iterate_sub_le`
-  (EigenvalueMethods.lean) proves (i) in any normed space over `RCLike 𝕜` with an eigenbasis
+  (`NASC/EigenvalueMethods/DecompositionsAndIteration.lean`) proves (i) in any normed space over `RCLike 𝕜` with an eigenbasis
   indexed by a finite type and a dominant index `i₀` (only that eigenvector need be a unit
   vector), with $q$ in place of $|\lambda_2/\lambda_1|$. (ii)–(iv) have no NASC statement.
 
@@ -1526,7 +1525,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   Pitfall: the sign $s$ must be chosen before the hypothesis
   $\|v-sq_J\|\le\varepsilon$; quantify over both signs or fix $s=1$ by
   replacing $q_J$ with $sq_J$. Statable at the pins. NASC:
-  `NASC.exists_norm_rayleighQuotientStep_sub_le_cube` (`NASC/EigenvalueMethods.lean`)
+  `NASC.exists_norm_rayleighQuotientStep_sub_le_cube` (`NASC/EigenvalueMethods/DecompositionsAndIteration.lean`)
   proves (iii).
 
 ### The QR algorithm
@@ -1565,7 +1564,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   NASC: the accumulated factors `NASC.accumulatedQ` and `NASC.accumulatedR` with
   `NASC.IsQRIteration.conjTranspose_accumulatedQ_mul_self_and_mul_eq`,
   `NASC.IsQRIteration.eq_conjTranspose_mul_mul`, `NASC.IsQRIteration.mul_accumulatedQ_eq` and
-  `NASC.IsQRIteration.pow_eq_mul_accumulatedR` (EigenvalueMethods.lean) state (i), proved; (ii) is
+  `NASC.IsQRIteration.pow_eq_mul_accumulatedR` (`NASC/EigenvalueMethods/QRIteration.lean`) state (i), proved; (ii) is
   not stated.
 
 * **4.7. Convergence of the unshifted QR algorithm.** Let
@@ -1601,7 +1600,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   the real symmetric case with the rate $O(c^i)$, stated as a bound
   `‖A_i - diagonal λ‖ ≤ C * c ^ i`. Hypotheses: `StrictAnti (‖eigs ·‖)` and
   `eigs i ≠ 0`. Statable at the pins; depends on 4.6. NASC:
-  `NASC.IsQRIteration.exists_tendsto_conjTranspose_mul` (EigenvalueMethods.lean)
+  `NASC.IsQRIteration.exists_tendsto_conjTranspose_mul` (`NASC/EigenvalueMethods/QRIteration.lean`)
   states (ii), `sorry`.
 
 * **4.8. Hessenberg form and the shifted QR step.** For every
@@ -1646,7 +1645,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   (Parlett's proof). NASC: `NASC.exists_unitary_conjTranspose_mul_upperHessenberg` proves (i)
   without the Hermitian part, over `RCLike 𝕜` and with a prescribed unit first column `Q e₀ = q`
   (`NASC/EigenvalueMethods/Hessenberg.lean`), and `NASC.IsUnreducedHessenberg.shifted_qr_step`
-  proves (ii)–(iii) (`NASC/EigenvalueMethods.lean`).
+  proves (ii)–(iii) (`NASC/EigenvalueMethods/QRIteration.lean`).
 
 * **4.9. Implicit Q theorem.** Let $A\in\mathbb C^{n\times n}$, let
   $Q=[q_1,\dots,q_n]$ and $U=[u_1,\dots,u_n]$ be unitary, and suppose that
@@ -1702,7 +1701,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   number of QR steps must be part of the statement. The accumulation lemma is
   statable at the pins; (i)–(ii) need the floating-point reflector model.
   NASC: `NASC.norm_conjTranspose_mul_sub_le_of_reductions`
-  (EigenvalueMethods.lean) proves the composition of two backward errors;
+  (`NASC/EigenvalueMethods/QRIteration.lean`) proves the composition of two backward errors;
   (i)–(iii) are not stated.
 
 ### Rayleigh–Ritz and Krylov methods
@@ -1743,7 +1742,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   `Fin (m + 1) × Fin m` for (ii); the minimizer in (iii) is unique only under
   the dimension hypothesis. Statable at the pins; Krylov spaces and the
   Lanczos case are owned by roadmaps (see notes). NASC:
-  `NASC.exists_arnoldiFrame` (EigenvalueMethods.lean) proves (i).
+  `NASC.exists_arnoldiFrame` (`NASC/EigenvalueMethods/Arnoldi.lean`) proves (i).
 
 * **4.14. Kaniel–Paige–Saad bound.** Let $A\in\mathbb R^{n\times n}$ be
   symmetric, $n\ge3$, with eigenvalues $\lambda_1\ge\cdots\ge\lambda_n$ and
@@ -1774,7 +1773,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   Pitfall: $\tan^2\varphi_1$ is written as $(1-c^2)/c^2$ with $c\ne0$, and the
   Chebyshev argument is at least $1$, so the denominator is at least $1$.
   Statable at the pins; depends on 4.13. NASC:
-  `NASC.kaniel_paige_saad` (EigenvalueMethods.lean) states (i)–(ii),
+  `NASC.kaniel_paige_saad` (`NASC/EigenvalueMethods/Arnoldi.lean`) states (i)–(ii),
   `sorry`.
 
 * **4.16. Golub–Kahan bidiagonalization.** Let $A\in\mathbb C^{m\times n}$
@@ -1846,7 +1845,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   $\Omega$. (i) is statable at the pins; (ii) needs the theory of partial
   multiplicities (Smith-form or Gohberg–Sigal factorization), which no library
   has. NASC: `NASC.exists_analyticOnNhd_sub_inv_pole_of_simple_eigenvalue`
-  (EigenvalueMethods.lean) states a local form of (i) at one eigenvalue with
+  (`NASC/EigenvalueMethods/DecompositionsAndIteration.lean`) states a local form of (i) at one eigenvalue with
   `deriv (det F) z₀ ≠ 0`, `sorry`.
 
 * **4.19. Companion linearization.** Let
@@ -1888,7 +1887,7 @@ indexes over `Fin (n + 1)` or `Fin (n + 3)` to keep the indices in range.
   `𝕜[X]`, so the pencil must also be stated over `Polynomial 𝕜` or with
   `Matrix.det` composed with evaluation. Statable at the pins. NASC:
   `NASC.det_blockCompanionPencil` proves (ii) over a commutative ring.
-  `NASC.blockCompanionPencil_mulVec_eq_zero_iff` (`NASC/EigenvalueMethods.lean`) proves (iii).
+  `NASC.blockCompanionPencil_mulVec_eq_zero_iff` (`NASC/EigenvalueMethods/MatrixPolynomials.lean`) proves (iii).
 
 ## 5. Iterative methods for linear systems
 
@@ -1957,7 +1956,7 @@ splitting statement carries `M.det ≠ 0`.
   matrix. Everything is statable at the pins. NASC:
   `NASC.splittingIteration_converges_iff`, with
   `NASC.tendsto_pow_atTop_nhds_zero_iff_spectralRadius_lt_one`
-  (IterativeMethods.lean), all proved.
+  (`NASC/IterativeMethods/Stationary.lean`), all proved.
 
 * **5.4. Nonsingular M-matrices.** Let $A\in\mathbb R^{n\times n}$ satisfy
   $a_{ij}\le0$ for all $i\ne j$. Then the following are equivalent, and $A$ is
@@ -1994,7 +1993,7 @@ splitting statement carries `M.det ≠ 0`.
   Pitfall: Mathlib's `IsIrreducible` is for nonnegative matrices, so (v) must
   be stated for the nonnegative matrix $sI-A$ or for the digraph of nonzero
   off-diagonal entries; for $n=0$ every condition holds vacuously. Statable at
-  the pins. NASC: `NASC.inverse_nonneg_iff_exists_smul_one_sub` (`NASC/IterativeMethods.lean`) proves
+  the pins. NASC: `NASC.inverse_nonneg_iff_exists_smul_one_sub` (`NASC/IterativeMethods/Stationary.lean`) proves
   (i)⇔(iii).
 
 * **5.5. Regular splittings.** Let $A\in\mathbb R^{n\times n}$. A splitting
@@ -2025,7 +2024,7 @@ splitting statement carries `M.det ≠ 0`.
   not only for irreducible matrices. Depends on 5.4. Statable at the pins.
   NASC:
   `NASC.inverse_nonneg_iff_spectralRadius_lt_one` and
-  `NASC.spectralRadius_regularSplitting_eq` (`NASC/IterativeMethods.lean`) prove (i) and (ii).
+  `NASC.spectralRadius_regularSplitting_eq` (`NASC/IterativeMethods/Stationary.lean`) prove (i) and (ii).
 
 * **5.7. Stein–Rosenberg theorem.** Let $B=L+U\ge O$ be real, with $L$ strictly
   lower and $U$ strictly upper triangular, and let $\mathcal
@@ -2053,7 +2052,7 @@ splitting statement carries `M.det ≠ 0`.
   $(I-L)^{-1}$ exists because $L$ is nilpotent, which must be derived before
   using `Matrix.inv`; the cases are exclusive only with strict inequalities in
   the middle two. Statable at the pins. NASC: `NASC.stein_rosenberg`
-  (IterativeMethods.lean) states (i), `sorry`.
+  (`NASC/IterativeMethods/SteinRosenberg.lean`) states (i), `sorry`.
 
 * **5.9. Ostrowski–Reich theorem.** Let $A=D-E-E^*$ be Hermitian, with $D$
   Hermitian positive definite. For $0<\omega<2$ with $D-\omega E$
@@ -2084,7 +2083,7 @@ splitting statement carries `M.det ≠ 0`.
   `NASC.spectralRadius_sor_lt_one_iff`, `NASC.spectralRadius_pointSOR_lt_one_iff`, and
   `NASC.spectralRadius_blockSOR_lt_one_iff` (`NASC/IterativeMethods/SOR.lean`) prove the SOR
   convergence criteria. `NASC.spectralRadius_jacobi_eq_energyNorm`
-  (`NASC/IterativeMethods.lean`) proves the Jacobi energy norm identity and convergence criterion.
+  (`NASC/IterativeMethods/EnergyNorm.lean`) proves the Jacobi energy norm identity and convergence criterion.
 
 * **5.10. Young's theorem.** Let $D$ and $I-\omega L$ be nonsingular, and let
   $A$ be **consistently ordered**: the eigenvalues of $zL+z^{-1}U$ do not
@@ -2154,7 +2153,7 @@ splitting statement carries `M.det ≠ 0`.
   $[a,b]$ is `sSup (… '' Set.Icc a b)` of a continuous function, fine on a
   compact interval. The extremal property is also owned by roadmaps (see
   notes). Statable at the pins. NASC: `NASC.isLeast_chebyshevSemiIteration`
-  (IterativeMethods.lean) proves (i) for `1 ∉ [a, b]` on either side of $1$, with the value
+  (`NASC/IterativeMethods/Chebyshev.lean`) proves (i) for `1 ∉ [a, b]` on either side of $1$, with the value
   `1 / |T_m(…)|`.
 
 ### Krylov subspace methods
@@ -2198,7 +2197,7 @@ splitting statement carries `M.det ≠ 0`.
   `x / 0 = 0`. Statable at the pins. NASC: `NASC.IsConjugateGradient.energyNorm_sub_le` (the
   residual identity of (i) and the Krylov minimization (iv) at each step) and
   `NASC.IsConjugateGradient.eq_of_ambient_dimension` (termination by $n$, part of (vi))
-  (IterativeMethods.lean), both `sorry`.
+  (`NASC/IterativeMethods/Krylov.lean`), both `sorry`.
 
 * **5.13. Conjugate gradients: condition-number bound.** With $A$ Hermitian
   positive definite and $\kappa=\kappa_2(A)=\lambda_{\max}(A)/\lambda_{\min}(A)$,
@@ -2221,7 +2220,7 @@ splitting statement carries `M.det ≠ 0`.
   at $\kappa=1$, $c=0$ and $0^0=1$ in Lean, matching the convention; $n\ge1$
   is needed for the eigenvalue indices. Statable at the pins; depends on 5.12
   and 5.11. NASC: `NASC.IsConjugateGradient.energyNorm_error_le`
-  (IterativeMethods.lean) states (ii) for preconditioned CG, `sorry`.
+  (`NASC/IterativeMethods/Krylov.lean`) states (ii) for preconditioned CG, `sorry`.
 
 * **5.14. GMRES.** For $A$ nonsingular, the $k$-th **GMRES** iterate $x_k$ is the
   minimizer of $\|b-Ax\|_2$ over $x\in x_0+\mathcal K_k(A,r_0)$; its residual
@@ -2243,7 +2242,7 @@ splitting statement carries `M.det ≠ 0`.
   an `IsLeast`; (iv) the $\kappa_2(V)$ bound for $A=V\Lambda V^{-1}$. Pitfall:
   the minimizer need not be unique when $A$ is singular, so nonsingularity is a
   hypothesis for uniqueness statements only. Statable at the pins. NASC:
-  `NASC.IsGMRESIterate.isLeast_residual_polynomial` (IterativeMethods.lean)
+  `NASC.IsGMRESIterate.isLeast_residual_polynomial` (`NASC/IterativeMethods/Krylov.lean`)
   proves (iii).
 
 * **5.15. Any nonincreasing residual curve is possible for GMRES.** Let
@@ -2267,7 +2266,7 @@ splitting statement carries `M.det ≠ 0`.
   scale of $b$; the residual norms do not depend on the choice of minimizer,
   so the statement can quantify over all minimizers. Statable at the pins;
   depends on 5.14. NASC: `NASC.exists_isGMRESIterate_norm_residual_eq`
-  (IterativeMethods.lean), `sorry`.
+  (`NASC/IterativeMethods/Krylov.lean`), `sorry`.
 
 * **5.17. Preconditioned conjugate gradients.** Let $A$ and $M$ be Hermitian
   positive definite and $\langle x,y\rangle_M=y^*Mx$. Then $M^{-1}A$ is
@@ -2297,7 +2296,7 @@ splitting statement carries `M.det ≠ 0`.
   condition-number bound with $\Gamma/\gamma$ and with the eigenvalue ratio.
   Pitfall: as in 5.12, the recurrence needs an explicit frozen branch.
   Statable at the pins; depends on 5.12–5.13. NASC:
-  `NASC.IsConjugateGradient.energyNorm_error_le` (IterativeMethods.lean)
+  `NASC.IsConjugateGradient.energyNorm_error_le` (`NASC/IterativeMethods/Krylov.lean`)
   states (iv) with $\Gamma/\gamma$, `sorry`.
 
 * **5.18. GMRES field-of-values bound.** Let $A\in\mathbb C^{n\times n}$
@@ -2328,7 +2327,7 @@ splitting statement carries `M.det ≠ 0`.
   is a real power of a nonnegative base, `Real.rpow`, with $\nu\le\|A\|$
   automatic. Everything is statable at the pins; depends on 5.14. NASC:
   `NASC.IsGMRESIterate.norm_residual_le_of_fieldOfValues`
-  (IterativeMethods.lean) proves the residual estimate.
+  (`NASC/IterativeMethods/Krylov.lean`) proves the residual estimate.
 
 ## 6. Matrix functions, matrix equations, and low-rank, randomized and tensor approximation
 
@@ -2413,7 +2412,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   normal form of matrices, so (i)–(ii) use the generalized eigenspace
   decomposition and Jordan-chain bases (`Module.End.exists_jordanChainBasis`).
   Statable at the pins. NASC: `NASC.existsUnique_polynomial_iteratedDerivative`
-  (MatrixFunctions.lean) proves the interpolation step using
+  (`NASC/MatrixFunctions/FunctionalCalculusAndEquations.lean`) proves the interpolation step using
   TauCeti’s Hermite interpolation; NASC's
   `aeval_jordanBlock_apply` gives (i) for polynomials, proved. Both are over a field of
   characteristic zero, and the interpolation step bounds `p.degree < ∑ m`, so `∑ m = 0` gives
@@ -2464,7 +2463,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   circle, `circleIntegral` requires `0 ≤ r` and the spectrum in the open
   ball. (ii) and (iii) are statable at the pins for piecewise $C^1$ boundaries, which
   are TauCeti cycles; merely rectifiable boundaries need more contour theory. NASC:
-  `NASC.summable_smul_pow_jordanBlock_iff` (MatrixFunctions.lean) proves the
+  `NASC.summable_smul_pow_jordanBlock_iff` (`NASC/MatrixFunctions/FunctionalCalculusAndEquations.lean`) proves the
   Jordan-block summability criterion, and
   `NASC.matrixFunctionOnCircle_jordanBlock_apply` evaluates the circle integral on
   a Jordan block.
@@ -2517,7 +2516,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   (iii), (iv) are statable at the pins; (ii) needs the primary function of 6.1
   for non-holomorphic $f$. NASC:
   `NASC.exists_hasFDerivAt_matrixFunctionOnCircle_fromBlocks`
-  (MatrixFunctions.lean) states (i) for the circle calculus, `sorry`.
+  (`NASC/MatrixFunctions/FunctionalCalculusAndEquations.lean`) states (i) for the circle calculus, `sorry`.
 
 * **6.5. Padé approximation of the exponential and scaling and squaring.**
   For $k,m\in\mathbb N_0$ the $[k/m]$ Padé approximant of $e^x$ is
@@ -2597,7 +2596,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   non-integrable integrand, so (iv) must prove integrability (exponential
   decay from the spectral hypotheses). Statable at the pins. NASC:
   `NASC.spectrum_sylvesterLinearMap` proves (i) over an algebraically closed field.
-  `NASC.sylvester_integral_spec` (`NASC/MatrixFunctions.lean`) proves (iv) with uniqueness.
+  `NASC.sylvester_integral_spec` (`NASC/MatrixFunctions/FunctionalCalculusAndEquations.lean`) proves (iv) with uniqueness.
 
 * **6.7. Lyapunov equation.** Let $A\in\mathbb C^{n\times n}$. The
   **Lyapunov equation** $AX+XA^*=C$ is the Sylvester equation with
@@ -2630,7 +2629,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   definite; (v) the Gramian. Pitfall: as in 6.6, the integral formula needs
   integrability, and stability must be stated through `spectrum ℂ A`, not real
   eigenvalues. Depends on 6.6. Statable at the pins. NASC:
-  `NASC.lyapunov_integral_spec` (`NASC/MatrixFunctions.lean`) proves (iii)–(iv).
+  `NASC.lyapunov_integral_spec` (`NASC/MatrixFunctions/FunctionalCalculusAndEquations.lean`) proves (iii)–(iv).
 
 ### Low-rank and randomized approximation
 
@@ -2666,7 +2665,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   `IsLeast` of squared errors. Pitfall: `singularValues` is zero-extended
   beyond the rank, so the tail sum can be written over `Finset.Ico k (min m n)`.
   Everything is statable at the pins. NASC:
-  `NASC.isLeast_rankApproximation_frobenius_sq` (`NASC/LowRankApproximation.lean`) proves
+  `NASC.isLeast_rankApproximation_frobenius_sq` (`NASC/LowRankApproximation/Matrices.lean`) proves
   the Frobenius-norm optimality formula.
 
 * **6.9. Randomized range finder.** Let $B\in\mathbb R^{m\times n}$ have
@@ -2711,7 +2710,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   pseudoinverse of a rank-deficient sample is junk-free but discontinuous, so
   measurability must be proved. (i) is statable at the pins; (ii)–(iii) need
   the law of $\|\Gamma^\dagger\|$ (inverse Wishart moments), which no library
-  has. NASC: `NASC.rangeFinder_error_le` (LowRankApproximation.lean) states
+  has. NASC: `NASC.rangeFinder_error_le` (`NASC/LowRankApproximation/Matrices.lean`) states
   (i), `sorry`.
 
 * **6.10. Gaussian embeddings, Johnson–Lindenstrauss and subspace
@@ -2765,7 +2764,7 @@ and `ProbabilityTheory.gaussianReal`, and, for tensors, coordinate arrays
   positive variance of $\chi_k$.
   (iv) is statable at the pins from a union bound and the chi-squared tail;
   (i) needs Gordon's comparison inequality, which no library has. NASC:
-  `NASC.gaussianMatrixLaw_exists_distorted_pair_le` (LowRankApproximation.lean, with
+  `NASC.gaussianMatrixLaw_exists_distorted_pair_le` (`NASC/LowRankApproximation/Matrices.lean`, with
   `NASC.gaussianMatrixLaw` from `NASC/Support/GaussianMatrix.lean`) states (iv), `sorry`.
 
 ### Tensors
@@ -2822,7 +2821,7 @@ $M_j=M_{\{j\}}$.
   the non-degeneracy hypothesis $\dim V_j\ge2$ must be explicit; "in any norm"
   reduces to the coordinate topology by equivalence of norms. Statable at the
   pins. NASC: `NASC.isClosed_setOf_hasTensorRankLE_one` proves (ii).
-  `NASC.exists_borderRankTwo_not_rankTwo` (LowRankApproximation.lean) proves the
+  `NASC.exists_borderRankTwo_not_rankTwo` (`NASC/LowRankApproximation/Tensors.lean`) proves the
   $2\times2\times2$ border-rank example in (i).
 
 * **6.13. Quasi-optimality of HOSVD truncation.** For $v\in\mathbb
@@ -2856,7 +2855,7 @@ $M_j=M_{\{j\}}$.
   leading singular vectors (the NASC statement expresses this through the
   Gram eigen-equation); singular values are zero-extended, so the tail sums
   may run to `dims j`. Statable at the pins. NASC:
-  `NASC.hosvd_projection_error_sq_le` (LowRankApproximation.lean) states (i)
+  `NASC.hosvd_projection_error_sq_le` (`NASC/LowRankApproximation/Tensors.lean`) states (i)
   in squared form, `sorry`.
 
 * **6.14. Tensor trains.** For $\rho=(\rho_1,\dots,\rho_{d-1})\in\mathbb
@@ -2891,7 +2890,7 @@ $M_j=M_{\{j\}}$.
   synopsis takes $v\ne0$; the projections must be applied in the order
   $j=d-1,\dots,1$. (i)–(iii) are statable at the pins; (iv) needs closedness of
   the tensor train set of bounded ranks. NASC:
-  `NASC.hasTensorTrain_iff_cutRank_le` (LowRankApproximation.lean) states
+  `NASC.hasTensorTrain_iff_cutRank_le` (`NASC/LowRankApproximation/Tensors.lean`) states
   (i)–(ii) as one equivalence, `sorry`; NASC's `HasTensorTrain` carries a scalar factor, so that
   for `d = 0` every scalar is a tensor train, and the equivalence holds for every `d`.
 
@@ -2956,7 +2955,7 @@ with $\tau\in T(I)$, $\sigma\in T(J)$, covering $I\times J$.
   $\mathrm{dist}(X,Y)>0$, $x_0\in X$ convex. Pitfall: $|\alpha+\beta|^\rho$ at $\alpha+\beta=0$ is
   excluded by $(\alpha,\beta)\ne0$; `Metric.diam` is `0` for unbounded sets, so boundedness of $X$
   must be assumed. Statable at the pins. NASC: `NASC.exists_separatedApproximation_of_fderiv_bound`
-  (LowRankApproximation.lean) states a Taylor-remainder form of (i) with a uniform bound $M$ on the
+  (`NASC/LowRankApproximation/Tensors.lean`) states a Taylor-remainder form of (i) with a uniform bound $M$ on the
   $q$-th derivative and constant $MD^q/q!$, `sorry`.
 
 ## 7. Interval arithmetic and verified computation
@@ -3165,7 +3164,7 @@ are not used, so the role of each symbol is stated.
   or compactness of the extension avoids this. Statable and provable at the pins; (i) depends on
   7.3. NASC: `NASC.IntervalExpr.exists_enclosure_width_le` proves (i) in
   `NASC/VerifiedComputation/IntervalArithmetic.lean`. `NASC.meanValueEnclosure_excessWidth_le`
-  (`NASC/VerifiedComputation.lean`) proves (ii) and (iii) over any finite index type, with $f$
+  (`NASC/VerifiedComputation/Enclosures.lean`) proves (ii) and (iii) over any finite index type, with $f$
   of class $C^1$ at every point of the box (`ContDiffAt`).
 
 ### Nonlinear systems
@@ -3191,7 +3190,7 @@ are not used, so the role of each symbol is stated.
   `HasDerivAt f (f' x) x` with $f'(x)\in D$ for $x$ in the open interval, $\tilde x\in X$,
   $0\notin D$. Pitfall: $0\notin D$ is what excludes the junk value `f x̃ / 0 = 0`. Statable and
   provable at the pins; no dependency. NASC: `NASC.zeros_subset_intervalNewton_and_existsUnique`
-  (`NASC/VerifiedComputation.lean`) proves (i) and (ii) under the hypothesis that $f$ has at every
+  (`NASC/VerifiedComputation/Enclosures.lean`) proves (i) and (ii) under the hypothesis that $f$ has at every
   point of $X$ a derivative within $X$ lying in $D$ (continuity on $X$ follows; at the endpoints
   this is slightly stronger than the entry); (iii) is not stated and follows from (i).
 
@@ -3226,7 +3225,7 @@ are not used, so the role of each symbol is stated.
   $\tilde x$ in the box. Pitfall: `M⁻¹` is the junk value $0$ for a singular matrix, so the
   determinant hypothesis must be kept; $N$ is the image set of the interval matrix, not an
   interval hull. Statable and provable at the pins with TauCeti's Brouwer theorem; no dependency.
-  NASC: `NASC.zeros_subset_intervalNewtonBox_and_existsUnique` (`NASC/VerifiedComputation.lean`)
+  NASC: `NASC.zeros_subset_intervalNewtonBox_and_existsUnique` (`NASC/VerifiedComputation/Enclosures.lean`)
   proves (ii) and (iii) over any finite index type, with $f$ of class $C^1$ at every point of the
   box.
 
@@ -3259,7 +3258,7 @@ are not used, so the role of each symbol is stated.
   interval matrix. Pitfall: the interior of a box with a degenerate side is empty, so the
   hypothesis then fails rather than holding vacuously. Statable and provable at the pins; (i)
   depends on the first bullet of 7.12, (ii) on the first bullet of 7.9. NASC:
-  `NASC.existsUnique_zero_of_krawczyk_subset_interior` (`NASC/VerifiedComputation.lean`) proves
+  `NASC.existsUnique_zero_of_krawczyk_subset_interior` (`NASC/VerifiedComputation/Enclosures.lean`) proves
   (i)–(iii) in the set form, over any finite index type, with $f$ of class $C^1$ at every point of
   $\tilde x+X$.
 
@@ -3292,7 +3291,7 @@ are not used, so the role of each symbol is stated.
   the error bound. Pitfalls: with $n=0$ or `E` trivial the unit has norm $0$ and the TauCeti bound
   carries the term $\|1\|-1$; the bound must be stated with $1-\|I-RA\|>0$ from the hypothesis,
   not with a junk division. Statable and provable at the pins; no dependency. NASC:
-  `NASC.norm_error_le_of_approximateInverse` (`NASC/VerifiedComputation.lean`) proves (ii) for the
+  `NASC.norm_error_le_of_approximateInverse` (`NASC/VerifiedComputation/Enclosures.lean`) proves (ii) for the
   Euclidean induced norm, and `NASC.norm_sub_le_of_norm_one_sub_comp_lt_one` proves the error bound
   of (ii) for continuous linear maps `A : E →L[𝕜] F`, `R : F →L[𝕜] E` between normed spaces (any
   induced norm, no completeness or invertibility); (i) and the nonsingularity part of (ii) for
@@ -3329,7 +3328,7 @@ are not used, so the role of each symbol is stated.
   `ℝ≥0∞`-valued. Statable at the pins; provable with the TauCeti comparison lemma and Mathlib's
   Neumann series. Dependency: 7.4 for the interval product (not selected). NASC:
   `NASC.realMatrixSpectralRadius_lt_one_of_image_subset_interior`
-  (`NASC/VerifiedComputation.lean`) proves (i) using strict interior inclusion of the point
+  (`NASC/VerifiedComputation/Enclosures.lean`) proves (i) using strict interior inclusion of the point
   affine image. (ii)–(iv) have no NASC statement.
 
 ### Computer-assisted proofs for elliptic problems
@@ -3389,7 +3388,7 @@ are not used, so the role of each symbol is stated.
   interval integral, which is $0$ for a non-integrable $g$; monotonicity gives integrability on
   $[0,\alpha]$ (`MonotoneOn.intervalIntegrable`), so it must be kept. Statable and provable at the
   pins; no dependency. NASC: `NASC.exists_zero_mem_closedBall_of_plum_bound`
-  (`NASC/VerifiedComputation.lean`) proves (i) for a Banach domain and normed codomain with
+  (`NASC/VerifiedComputation/Enclosures.lean`) proves (i) for a Banach domain and normed codomain with
   monotone $g$ and $g(0)=0$. The other conjuncts have no NASC statement.
 
 * **7.14. Constructive a priori error constants.** Let $\mathcal X$,
@@ -3455,7 +3454,7 @@ are not used, so the role of each symbol is stated.
   form needs second weak derivatives on an interval. The scalar inequality of the Argument
   (Wirtinger's inequality with the constant $\pi$) is in neither library. Statable at the pins;
   (i)–(ii) are provable with Mathlib's projection API and follow from 18.14. NASC: none for this
-  entry; `NASC.norm_weak_galerkinError_le_of_dualApproximation` (`NASC/Galerkin.lean`, 18.14,
+  entry; `NASC.norm_weak_galerkinError_le_of_dualApproximation` (`NASC/Galerkin/VariationalAndMixed.lean`, 18.14,
   proved) gives (i) after instantiation.
 
 ## 8. Nonlinear equations, continuation, and algorithmic differentiation
@@ -3598,7 +3597,7 @@ in section 9.
   non-invertible derivative, so invertibility along the iterates is a
   conjunct, not a hypothesis. All statable and provable at the pins; (a) and
   its uniqueness radius are owned by NewtonAndQuasiNewtonMethods §§1.3–1.4.
-  NASC: `NASC.newtonStep_iterate_quadratic` (`NASC/NonlinearEquations.lean`)
+  NASC: `NASC.newtonStep_iterate_quadratic` (`NASC/NonlinearEquations/Newton.lean`)
   proves (a) with bijectivity of the derivative along the iterates and
   convergence; it defines the step with `Function.invFun`, which
   agrees with the inverse only where the derivative is bijective. (b) and (c)
@@ -3651,10 +3650,9 @@ in section 9.
   with closed-ball uniqueness is owned by NewtonAndQuasiNewtonMethods §§2.1–2.2,
   from which (i)–(iii) and (v) follow with `L = μν`, `b = λ`; (iv) and (vi) are
   not stated there. NASC: `NASC.exists_newtonKantorovich_root`
-  (`NASC/NonlinearEquations.lean`) states (i)–(vi), `sorry`; its critical-case
-  conjunct assumes differentiability and the Lipschitz bound only on the open
-  ball `ball x₀ r`, which does not control the derivative on the boundary sphere
-  used by Ciarlet's uniqueness argument.
+  (`NASC/NonlinearEquations/Newton.lean`) proves (i)–(vi). In the critical case the
+  proof integrates the derivative bound on open segments ending at the boundary,
+  using continuity on `closedBall x₀ r` for the endpoint values.
 
 * **8.8. Global convergence of damped Newton.** Let $f:\mathbb R^n\to
   \mathbb R^n$, $h(x)=f(x)^\top f(x)$, use the Euclidean norm, and write
@@ -3691,7 +3689,7 @@ in section 9.
   `Nat.find` the existence in (i) must be proved before the sequence is
   defined, so the definition takes it as a parameter or uses a total fallback.
   All statable and provable at the pins; no dependency. NASC:
-  `NASC.eq_zero_of_mapClusterPt_dampedNewton` (`NASC/NonlinearEquations.lean`),
+  `NASC.eq_zero_of_mapClusterPt_dampedNewton` (`NASC/NonlinearEquations/Newton.lean`),
   proves that cluster points are zeros for a variant (an Armijo test on `‖f‖²` with a parameter
   `σ` and the first acceptable step, no minimization over `i ≤ j`, no factor
   `γ_k`) and assumes the existence of the accepted step. This is the conclusion of (iv).
@@ -3725,7 +3723,7 @@ in section 9.
   `‖x_{k+1} − x*‖ ≤ C‖x_k − x*‖²`. Pitfall: the quotient in (ii) is `0` where
   `x_k = x*`, so state it as `IsLittleO` along `atTop` or with the exception
   explicit. Statable and provable at the pins; depends on 8.5 (a). NASC:
-  `NASC.exists_inexactNewton_linear_bound` (`NASC/NonlinearEquations.lean`)
+  `NASC.exists_inexactNewton_linear_bound` (`NASC/NonlinearEquations/Newton.lean`)
   proves the bound in (i) for `f` of class $C^1$ at the zero (`ContDiffAt`). The invariance
   clause of (i) and the claims in (ii)–(iii) have no NASC statement.
 
@@ -3792,7 +3790,7 @@ in section 9.
   stationary points `(f' x)⁺ f x = 0` in `D ∩ ball x* σ`; (iv) with `κ* = 0`, quadratic convergence.
   Under full column rank `(f' x)⁺` is a left inverse, which is all (i) uses. Statable and provable
   at the pins; no dependency. NASC: `NASC.norm_gaussNewtonStep_sub_le`
-  (`NASC/NonlinearEquations.lean`), proved, states (i) for any continuous linear left inverse `P` of
+  (`NASC/NonlinearEquations/GaussNewtonAndContinuation.lean`), proved, states (i) for any continuous linear left inverse `P` of
   the derivative; (ii)–(iv) are not stated.
 
 ### Continuation
@@ -3835,7 +3833,7 @@ in section 9.
   `x̂ s`, so Newton converges quadratically to `x s`. Pitfall: `(2/(ωη))^(1/p)`
   is a real power and needs `η > 0`; a predictor with `η = 0` is exact. (i)–(ii)
   provable at the pins; (iii) depends on 8.5 (c). NASC:
-  `NASC.norm_sub_tangentPredictor_le` (`NASC/NonlinearEquations.lean`), proved,
+  `NASC.norm_sub_tangentPredictor_le` (`NASC/NonlinearEquations/GaussNewtonAndContinuation.lean`), proved,
   states (ii); (i) and (iii) are not stated.
 
 ### Algorithmic differentiation
@@ -3877,7 +3875,7 @@ in section 9.
   elemental is. The single-assignment form of the source is the special case of distinct target
   registers; a register model with overwriting is more general. All statable and provable at the
   pins; no dependency. NASC: `NASC.ScalarInstruction.fderiv_evalProgram_apply` and
-  `NASC.ScalarInstruction.sum_reverseProgram_mul_eq_sum_mul_fderiv` (`NASC/NonlinearEquations.lean`,
+  `NASC.ScalarInstruction.sum_reverseProgram_mul_eq_sum_mul_fderiv` (`NASC/NonlinearEquations/AutomaticDifferentiation.lean`,
   over any nontrivially normed field), proved, state (i) and (ii) for constants, sums, products and
   globally differentiable unary functions; (iii) and elementals with several arguments or restricted
   domains are not stated.
@@ -3928,7 +3926,7 @@ in section 9.
   linear inequalities in `(μ, π, ν)`, so all are provable at the pins; depends
   on the procedures of 8.14. The statements concern a cost model fixed by
   definition, not executed code. NASC: `NASC.ScalarInstruction.sum_reverseWork_le`
-  (`NASC/NonlinearEquations.lean`), proved, is a unit-cost count (reverse work at
+  (`NASC/NonlinearEquations/AutomaticDifferentiation.lean`), proved, is a unit-cost count (reverse work at
   most four times the primal operation count); the four-component model and
   the weighted bounds are not stated.
 
@@ -4011,7 +4009,7 @@ Gauss–Newton method are in section 8.
   `iteratedFDeriv` is meaningful only under `ContDiff ℝ 2`; the sign convention of the
   Lagrangian must match $c_i\ge0$. All three are statable and provable at the pins in finite
   dimension. NASC: `NASC.exists_kkt_multipliers` states (i) and
-  `NASC.kkt_strict_local_min_of_hessian` states (iii) (`NASC/Optimization.lean`), both
+  `NASC.kkt_strict_local_min_of_hessian` states (iii) (`NASC/Optimization/Constrained.lean`), both
   `sorry`, in a finite-dimensional real inner product space with finite index types and local
   `ContDiffAt` hypotheses at the point; (ii) is not stated.
 
@@ -4056,7 +4054,7 @@ Gauss–Newton method are in section 8.
   $\nabla f_k=0$; $p_k\ne0$ follows from the descent hypothesis. In (ii) the iterates stay
   in the sublevel set by the Armijo condition, which the proof must show before using the
   local Lipschitz bound. Statable and provable at the pins. NASC:
-  `NASC.summable_wolfe_gradient_sq` (`NASC/Optimization.lean`) proves (ii) with a
+  `NASC.summable_wolfe_gradient_sq` (`NASC/Optimization/FirstOrderAndNewton.lean`) proves (ii) with a
   global Lipschitz gradient and global differentiability, a stronger hypothesis than the
   entry; (i) and (iii) are not stated.
 
@@ -4110,7 +4108,7 @@ Gauss–Newton method are in section 8.
   positive definiteness and the Wolfe curvature condition, so both facts must be proved
   before the update is used (otherwise Lean's $x/0=0$ silently changes the update). Depends
   on 9.3. Statable at the pins. NASC: `NASC.tendsto_error_ratio_iff_dennisMore`
-  (`NASC/Optimization.lean`) proves (ii) with an invertible Hessian at $x^*$ in
+  (`NASC/Optimization/FirstOrderAndNewton.lean`) proves (ii) with an invertible Hessian at $x^*$ in
   place of positive definiteness, which the proof allows; (i), (iii), (iv) are not stated.
 
 * **9.6. Trust-region methods.** At $x_k$ let $g_k=\nabla f(x_k)\ne0$, let
@@ -4188,7 +4186,7 @@ Gauss–Newton method are in section 8.
   vanish when $x_0=x^*$, so the hypothesis $x_0\ne x^*$ only rules out a $0/0$ that Lean
   evaluates harmlessly; (ii) needs $k\ge1$ for $L\|x_0-x^*\|^2/(2k)$. Statable and
   provable at the pins. NASC: `NASC.gradientDescent_objective_error_le`
-  (`NASC/Optimization.lean`) proves the first bound of (ii) in Hilbert space, with the
+  (`NASC/Optimization/FirstOrderAndNewton.lean`) proves the first bound of (ii) in Hilbert space, with the
   helpers `NASC.abs_gradientModel_error_le` and `NASC.gradient_step_sub_le`, proved; (i),
   (iii), (iv) and the second bound of (ii) are not stated.
 
@@ -4235,7 +4233,7 @@ Gauss–Newton method are in section 8.
   construction needs $x_0$ fixed (by translation, $x_0=0$) and summability of $q^{2i}$.
   (i) and (iii) are statable and provable at the pins; (ii) is statable on `lp`. The
   $\mu=0$ upper bound is 9.9. NASC: `NASC.exists_firstOrder_lowerBound`
-  (`NASC/Optimization.lean`, `sorry`) states (i); (ii) and (iii) are not stated.
+  (`NASC/Optimization/FirstOrderAndNewton.lean`, `sorry`) states (i); (ii) and (iii) are not stated.
 
 * **9.9. Proximal gradient method and FISTA.** Let $E$ be a Euclidean space,
   $g:E\to(-\infty,\infty]$ proper, closed and convex, $f:E\to\mathbb R$
@@ -4269,7 +4267,7 @@ Gauss–Newton method are in section 8.
   takes values in `EReal`, so the bounds are stated in `EReal` (or after showing
   $g(x^k)<\top$, which holds because proximal points lie in $\mathrm{dom}\,g$); the minimizer
   must have $g(x^*)<\top$. Statable at the pins. NASC: `NASC.fista_objective_le`
-  (`NASC/Optimization.lean`, `sorry`) states (ii); (i) and (iii) are not stated.
+  (`NASC/Optimization/FirstOrderAndNewton.lean`, `sorry`) states (ii); (i) and (iii) are not stated.
 
 ### Monotone operator splitting
 
@@ -4330,7 +4328,7 @@ Gauss–Newton method are in section 8.
   separate positivity assumption; the conclusions are weak limits, and strong convergence
   fails in infinite dimension. Minty's theorem (ii) is the largest missing piece of
   infrastructure. Statable at the pins. NASC: `NASC.exists_weakLimit_krasnoselskiiMann`
-  (`NASC/Optimization.lean`, `sorry`) states (iv) with weak convergence by scalar products;
+  (`NASC/Optimization/FirstOrderAndNewton.lean`, `sorry`) states (iv) with weak convergence by scalar products;
   the rest is not stated.
 
 * **9.13. Primal–dual hybrid gradient method.** Let $X,Y$ be real Hilbert
@@ -4365,9 +4363,9 @@ Gauss–Newton method are in section 8.
   (i) for $x\in\mathrm{dom}\,g$, $y\in\mathrm{dom}\,f^*$ or in the form
   $\mathcal L(X^k,y)\le\mathcal L(x,Y^k)+\text{bound}$; the ergodic averages use iterates
   $1,\dots,k$, not $0,\dots,k-1$. (i) is statable at the pins; (ii) needs the Opial
-  argument of 9.12. NASC: `NASC.primalDualHybridGradient_gap_le` (`NASC/Optimization.lean`,
-  `sorry`) states (i) for finite-valued convex $g$ and $f^*$, a special case; (ii) is not
-  stated.
+  argument of 9.12. NASC: `NASC.primalDualHybridGradient_gap_le`
+  (`NASC/Optimization/FirstOrderAndNewton.lean`) proves (i) for finite-valued convex
+  $g$ and $f^*$.
 
 ### Interior-point methods
 
@@ -4433,7 +4431,7 @@ Gauss–Newton method are in section 8.
   $f(x)\to\infty$ at the boundary of `U` (closed epigraph of the extension by $+\infty$);
   (v) has an $O(\cdot)$ that should be made explicit (Nesterov's leading constant 6.11) or
   stated with `Asymptotics.IsBigO`. Statable at the pins. NASC:
-  `NASC.newton_mem_and_decrement_le_of_selfConcordance` (`NASC/Optimization.lean`, `sorry`)
+  `NASC.newton_mem_and_decrement_le_of_selfConcordance` (`NASC/Optimization/FirstOrderAndNewton.lean`, `sorry`)
   states (iii); the rest is not stated.
 
 ### Further topics
@@ -4873,7 +4871,7 @@ $T_0=1$, $T_1(x)=x$ and $T_{k+1}(x)=2xT_k(x)-T_{k-1}(x)$ for $k\ge1$. The
   All conjuncts are statable at the pins; (i) needs the substitution $z=e^{it}$ and a
   contour shift to the circle $|z|=\rho'$ for every $\rho'<\rho$. Dependencies: (ii) uses
   the aliasing identity of 10.10; (iv) uses 10.9 (iv). NASC:
-  `NASC.norm_chebyshevCoeff_le_of_analyticOnEllipse` (`NASC/Approximation.lean`)
+  `NASC.norm_chebyshevCoeff_le_of_analyticOnEllipse` (`NASC/Approximation/Chebyshev.lean`)
   proves (i), with the coefficient written as a cosine integral and `f : ℂ → ℂ`.
 
 ### Rational and Padé approximation
@@ -5195,7 +5193,7 @@ $\eta_{j,k}(x)=2^{j/2}\eta(2^jx-k)$ for $j,k\in\mathbb Z$.
   differentiable, so endpoint conditions must use `derivWithin` on `Icc a b` or a global
   `ContDiff` hypothesis; a global `ContDiff ℝ 2` cubic spline is harmless because end pieces
   extend. Statable at the pins; no dependency. NASC:
-  `NASC.cubicSpline_curvature_identity` (`NASC/SplinesAndKernels.lean`) proves
+  `NASC.cubicSpline_curvature_identity` (`NASC/SplinesAndKernels/CubicSplines.lean`) proves
   (ii) in the natural case for `ContDiff ℝ 2 f`. Existence, uniqueness, the periodic and
   complete cases, and (iii) have no NASC statement.
 
@@ -5514,7 +5512,7 @@ $\eta_{j,k}(x)=2^{j/2}\eta(2^jx-k)$ for $j,k\in\mathbb Z$.
   the same for the system started at level $j_0$. Pitfalls: the refinement equation holds only
   almost everywhere; the factor $2^{j/2}$ must be built into `dilate`, unlike
   `NASC.scaleTranslate`, which omits it. Statable at the pins; no dependency. NASC:
-  `NASC.exists_finite_refinementMask` (`NASC/Wavelets.lean`), proved, is (i), with the orthonormality of translates and
+  `NASC.exists_finite_refinementMask` (`NASC/Wavelets/ApproximationSpaces.lean`), proved, is (i), with the orthonormality of translates and
   the inclusion $V_0\subseteq V_1$ as hypotheses on a function `φ : ℝ → ℝ`; (ii)–(iv) have no
   declaration.
 
@@ -5933,7 +5931,7 @@ $Q_n^G$ is the unique $n$-point rule with degree of exactness $2n-1$
   hypothesis; the mean value point must lie in the open interval. Needs the Hermite
   interpolation remainder $f-h=f^{(2n)}(\xi)\,\omega_n^2/(2n)!$, absent from every library;
   the Lagrange remainder of 10.5 is the model. Depends on 10.5, 12.1, 12.2 and 12.6. NASC:
-  `NASC.exists_gauss_remainder` (`NASC/Quadrature.lean`) proves the error
+  `NASC.exists_gauss_remainder` (`NASC/Quadrature/Errors.lean`) proves the error
   representation in (i) for `ContDiffOn ℝ (2 * n) f (Icc a b)`, with `iteratedDeriv` at
   the interior point $\xi$. The product formula and (ii)–(iv) have no NASC statement.
 
@@ -6011,7 +6009,7 @@ $Q_n^G$ is the unique $n$-point rule with degree of exactness $2n-1$
   derivatives of the truncated power by hand; `0 ^ 0 = 1` in Lean makes the case `n = 0`
   agree with $(x-t)_+^0=\mathbf 1_{x\ge t}$. Everything is statable and provable at the pins.
   12.11, 12.12 and 12.13 use it. NASC:
-  `NASC.quadrature_error_eq_peanoKernel` (`NASC/Quadrature.lean`) proves (i) for point-value
+  `NASC.quadrature_error_eq_peanoKernel` (`NASC/Quadrature/Errors.lean`) proves (i) for point-value
   rules and `ContDiffOn ℝ (n + 1) f (Icc a b)`. (ii) has no NASC statement.
 
 * **12.12. Euler–Maclaurin formula.** The **Bernoulli numbers** $B_k$ are
@@ -6097,7 +6095,7 @@ $Q_n^G$ is the unique $n$-point rule with degree of exactness $2n-1$
   integral is `0`. Everything is statable at the pins; the proofs need the contour shift for a
   periodic strip function (Fourier coefficient decay $|c_k|\le Me^{-a|k|}$ and aliasing),
   which no library has in this form. NASC: `NASC.norm_trapezoid_sub_integral_le_of_analyticOnStrip`
-  (`NASC/Quadrature.lean`) proves (i) with nodes $jh$ for $0\le j<N$, which gives the source sum
+  (`NASC/Quadrature/Errors.lean`) proves (i) with nodes $jh$ for $0\le j<N$, which gives the source sum
   by periodicity. (ii)–(v) have no NASC statement.
 
 * **12.15. Gauss and Clenshaw–Curtis quadrature on $[-1,1]$.** Here
@@ -6213,7 +6211,7 @@ $\bar S=[N]\setminus S$.
   (vi) `dotProduct (star (𝓕 a)) (𝓕 b) = N * dotProduct (star a) b`. Pitfall: indexing by
   `Fin N` instead of `ZMod N` needs the casts of `Fin.val`; `ZMod 0 = ℤ` is infinite, so
   `[NeZero N]` is required. All statable and provable at the pins; no dependency. NASC:
-  `NASC.fourierMatrix_gram_mulVec` (`NASC/DiscreteFourier.lean`) states (iii) and (iv), proved;
+  `NASC.fourierMatrix_gram_mulVec` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`) states (iii) and (iv), proved;
   (ii), (v) and (vi) are not stated.
 
 * **13.2. Cyclic convolution.** The **cyclic convolution** of
@@ -6241,7 +6239,7 @@ $\bar S=[N]\setminus S$.
   `𝓕 (cyclicConvolution a b) = 𝓕 a * 𝓕 b`; (ii) `(N : ℂ) • 𝓕 (a * b) = cyclicConvolution (𝓕 a)
   (𝓕 b)`; (iii) `fourierMatrix N * V = diagonal (fun k ↦ stdAddChar (-k)) * fourierMatrix N`.
   Statable and provable at the pins; depends on 13.1. NASC: `NASC.dft_cyclicConvolution_and_mul`
-  (`NASC/DiscreteFourier.lean`) states (i) and (ii), proved; (iii) is not stated.
+  (`NASC/DiscreteFourier/SamplingAndTransforms.lean`) states (i) and (ii), proved; (iii) is not stated.
 
 * **13.3. Circulant matrices.** The **circulant matrix** generated by
   $a\in\mathbb C^N$ is $\mathrm{circ}\,a=(a_{(j-k)\bmod N})_{j,k=0}^{N-1}$, whose
@@ -6275,7 +6273,7 @@ $\bar S=[N]\setminus S$.
   `(circulant a).charpoly = ∏ k, (X - C (𝓕 a k))`, the multiplicity statement; (v)
   `circulant a = ∑ k, a k • V ^ k.val`. Pitfall: Horn–Johnson's first-row convention is the
   transpose. Statable and provable at the pins; depends on 13.1 and 13.2. NASC:
-  `NASC.fourierMatrix_mul_circulant` (`NASC/DiscreteFourier.lean`), with Mathlib's
+  `NASC.fourierMatrix_mul_circulant` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`), with Mathlib's
   `Matrix.circulant`, states (ii), proved; (i), (iii)–(v) are not stated.
 
 * **13.4. Radix-2 fast Fourier transform.** Let $N\ge2$ be even. Let $\Pi_N$ be
@@ -6313,7 +6311,7 @@ $\bar S=[N]\setminus S$.
   program built by the recursion has cost `(3/2 N t - 5 N + 8, 7/2 N t - 5 N + 8)`. Pitfall: at
   `t = 1` the formula gives `(1, 5)` while the program costs `(0, 4)`, so `t ≥ 2` is needed. The
   cost model is infrastructure no library has. Depends on 13.1. NASC:
-  `NASC.radixTwoTransform_eq_sum` (`NASC/DiscreteFourier.lean`) proves (ii) for the recursion on
+  `NASC.radixTwoTransform_eq_sum` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`) proves (ii) for the recursion on
   `ℕ → ℂ` at every frequency `j : ℕ`; (i) and (iii) are not stated.
 
 ### Fourier coefficients, interpolation and sampling
@@ -6342,7 +6340,7 @@ $\bar S=[N]\setminus S$.
   polynomial of degree `d` with `2 * d < N`, `fhat k = c k` for `2 * |k| < N`. Pitfall: the
   normalization `(2π)⁻¹` of `fourierCoeffOn` agrees with the synopsis; Mathlib's `fourierCoeff` on
   `AddCircle T` uses the Haar probability measure and also agrees. Statable at the pins; depends on
-  13.1 for the discrete sum. NASC: `NASC.fourierCoeffOn_aliasing` (`NASC/DiscreteFourier.lean`),
+  13.1 for the discrete sum. NASC: `NASC.fourierCoeffOn_aliasing` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`),
   with Mathlib's `fourierCoeffOn` on $[0,2\pi]$, states (i) as an equation with `tsum`, which is
   safe because the series is summable under the hypothesis; (ii) and (iii) are not stated.
 
@@ -6376,7 +6374,7 @@ $\bar S=[N]\setminus S$.
   equals `(2π)^{-1/2} ‖u^{(m)}‖_{L^2}` for integer `m`. Pitfall: the Fourier-side norm avoids
   weak derivatives, which neither library has on the circle. (i)–(ii) are statable now; (iii)
   and (iv) are statable with the Fourier seminorm. No dependency beyond 13.5 for the aliasing
-  step. NASC: `NASC.existsUnique_trigonometric_interpolant` (`NASC/DiscreteFourier.lean`)
+  step. NASC: `NASC.existsUnique_trigonometric_interpolant` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`)
   states (i) at the level of coefficient vectors, for every `n` (both index types are empty at
   `n = 0`), proved; (ii)–(iv) are not stated.
 
@@ -6402,7 +6400,7 @@ $\bar S=[N]\setminus S$.
   `f x`; (iii) the partial sums converge uniformly on `ℝ`. Pitfall: stating the bandlimit with
   Mathlib's `𝓕` changes the cut-off to `L/(2π)`. Statable at the pins; ingredient for (i) is
   Cauchy–Schwarz with `∑ sinc² (M x - kπ) = 1`. NASC:
-  `NASC.tsum_sinc_smul_samples_eq` (`NASC/DiscreteFourier.lean`) proves (i) and (ii)
+  `NASC.tsum_sinc_smul_samples_eq` (`NASC/DiscreteFourier/SamplingAndTransforms.lean`) proves (i) and (ii)
   for continuous integrable functions, with the bandlimit expressed through Mathlib's `𝓕`
   (`L < 2π|ξ| → 𝓕 f ξ = 0`). (iii) has no NASC statement.
 
@@ -6476,7 +6474,7 @@ $\bar S=[N]\setminus S$.
   `Set.Ico (-π) π` from its values at `0, …, 2M - 1`, up to relabelling. Pitfall: the
   nonvanishing of `z j` is not needed for (i)–(v) (`0 ^ 0 = 1`), only to read off `φ_j = log z_j`.
   All statable and provable at the pins. NASC: `NASC.existsUnique_prony_annihilator` states
-  (i)–(v) and `NASC.exists_perm_of_expSum_samples_eq` states (vi) (`NASC/DiscreteFourier.lean`,
+  (i)–(v) and `NASC.exists_perm_of_expSum_samples_eq` states (vi) (`NASC/DiscreteFourier/SamplingAndTransforms.lean`,
   with the helpers `NASC.exp_injOn_im_mem_Ico` and `NASC.exists_perm_of_prod_X_sub_C_eq` in
   `NASC/Support/`), both proved.
 
@@ -6506,7 +6504,7 @@ $\bar S=[N]\setminus S$.
   equivalence for every `S`. Pitfall: the definition must quantify over `S` with `card ≤ s`, not
   `= s`, or the `s ≥ N` cases change; `ℓ¹` minimality is strict (unique minimizer). Statable
   and provable at the pins; no dependency. NASC: `NASC.HasNullSpaceProperty` and
-  `NASC.nullSpaceProperty_iff_basisPursuit_unique` (`NASC/SparseRecovery.lean`, over `RCLike 𝕜`
+  `NASC.nullSpaceProperty_iff_basisPursuit_unique` (`NASC/SparseRecovery/NullSpaceProperty.lean`, over `RCLike 𝕜`
   with finite index types) state (i); (ii) is not stated.
 
 * **13.13. Robust null space property.** The matrix $A\in\mathbb C^{m\times N}$
@@ -6535,7 +6533,7 @@ $\bar S=[N]\setminus S$.
   for all `x z`; (ii) the error bound for every minimizer of `‖z‖₁` on `{z | ‖A z - y‖₂ ≤ η}` with
   `‖A x - y‖₂ ≤ η`. Pitfall: `s = 0` makes `ρ / √s` the junk value `0`, so `1 ≤ s` is needed; `p`
   real with `PiLp (ENNReal.ofReal p)`. Statable and provable at the pins; depends on 13.12 for the
-  setting. NASC: `NASC.recovery_error_le_of_robustNullSpace` (`NASC/SparseRecovery.lean`, over
+  setting. NASC: `NASC.recovery_error_le_of_robustNullSpace` (`NASC/SparseRecovery/NullSpaceProperty.lean`, over
   `RCLike 𝕜` with finite index types) states (i) for `p = 2`, with `‖x_{S̄}‖₁` for an arbitrary
   admissible `S` in place of `σ_s(x)_1` (equivalent after minimizing over `S`), `sorry`; general `p`
   and (ii) are not stated.
@@ -6572,7 +6570,7 @@ $\bar S=[N]\setminus S$.
   denominator `√(1 - δ²) - δ/4` is positive exactly under the threshold; when `2s > N` the
   restricted isometry over all vectors is meant. Statable and provable at the pins; depends on
   13.13. NASC: `NASC.hasRobustNullSpaceProperty_of_restrictedIsometry`
-  (`NASC/SparseRecovery.lean`, over `RCLike 𝕜` with finite index types, also for `s = 0`) states
+  (`NASC/SparseRecovery/RestrictedIsometry.lean`, over `RCLike 𝕜` with finite index types, also for `s = 0`) states
   (ii) with a bound `δ` on `δ_{2s}` (equivalent by monotonicity), `sorry`; (i) and (iii) are not
   stated.
 
@@ -6607,7 +6605,7 @@ $\bar S=[N]\setminus S$.
   concentration for Lipschitz functions is not in either library. Pitfall: `log (eN/s) ≥ 1`
   uses `s ≤ N`; the event should be stated as a set whose measure is bounded, measurability is
   then not needed. NASC: `NASC.gaussianMatrixLaw_not_restrictedIsometry_le`
-  (`NASC/SparseRecovery.lean`) states (i) with `NASC.gaussianMatrixLaw m N (1/m)` (entries of
+  (`NASC/SparseRecovery/RestrictedIsometry.lean`) states (i) with `NASC.gaussianMatrixLaw m N (1/m)` (entries of
   variance `1/m`, the scaling `m^{-1/2}A`), without the source hypothesis `m < N`, `sorry`.
 
 * **13.16. Coherence.** Let $A\in\mathbb C^{m\times N}$ have columns
@@ -6730,7 +6728,7 @@ boundary value problems are in Section 16.
   `≤ δ` is uniformly within `ε` of the solution on `[t₀, t₀ + α]`. Pitfall: `α = min a (b / A)`
   needs `A > 0` (with `A = 0`, `b / A` is the junk value `0`). Statable at the pins; the
   existence half is library material. NASC: `NASC.exists_eulerPolygon_uniform_limit`
-  (`NASC/InitialValueProblems.lean`) proves (ii) with the solution as part of the conclusion.
+  (`NASC/InitialValueProblems/OneStep.lean`) proves (ii) with the solution as part of the conclusion.
   (i) is used in the proof.
 
 ### One-step and Runge–Kutta methods
@@ -6767,7 +6765,7 @@ boundary value problems are in Section 16.
   `M + A L`, for `f` differentiable with the three bounds in a neighbourhood of the solution and
   `h` small. The `O(h^p)` reading of order is prose. Pitfall: `Λ > 0` is needed for the closed
   form; `Λ = 0` gives the bound `C h^p (t_M - t₀)`, the limit. Statable and provable at the
-  pins. NASC: `NASC.oneStep_final_error_le` (`NASC/InitialValueProblems.lean`) proves (i).
+  pins. NASC: `NASC.oneStep_final_error_le` (`NASC/InitialValueProblems/OneStep.lean`) proves (i).
   Conjunct (ii) has no NASC statement.
 
 * **14.5. Runge–Kutta methods.** An $s$-stage **Runge–Kutta method** with
@@ -6796,7 +6794,7 @@ boundary value problems are in Section 16.
   `|h| L max_i ∑_j |a_ij| < 1` and `f t` is `L`-Lipschitz for every `t`; (ii) the explicit case
   needs no condition. Pitfall: `s = 0` is allowed (the empty stage vector). Statable and
   provable at the pins. NASC: `NASC.RungeKuttaTableau.existsUnique_stages`
-  (`NASC/InitialValueProblems.lean`) states (i) with a bound `q < 1` on every row, proved (Banach
+  (`NASC/InitialValueProblems/OneStep.lean`) states (i) with a bound `q < 1` on every row, proved (Banach
   fixed point theorem in the sup norm).
 
 * **14.6. Order conditions by rooted trees.** Let $T$ be the set of rooted
@@ -6881,7 +6879,7 @@ boundary value problems are in Section 16.
   `c = A 𝟙`; `C(1)` implies it, and for `η = 0` the conditions `B(2)` and `D(1)` give the only
   tree condition of order two that involves `A`, so the statement needs no extra hypothesis.
   Statable at the pins; depends on 14.6. NASC:
-  `NASC.RungeKuttaTableau.hasAutonomousOrder_of_simplifying` (`NASC/InitialValueProblems.lean`),
+  `NASC.RungeKuttaTableau.hasAutonomousOrder_of_simplifying` (`NASC/InitialValueProblems/Order.lean`),
   `sorry`.
 
 * **14.9. Collocation methods.** Let $c_1,\dots,c_s\in\mathbb R$ be distinct,
@@ -6925,7 +6923,7 @@ boundary value problems are in Section 16.
   existence in (i) is local in `h`; with `HasOrder` defined along the stage branch (14.6) the
   orders do not depend on a global solvability hypothesis. (ii)–(iv) are statable through
   `OrderConditions` without analysis. Depends on 14.5, 14.6, 14.8. NASC:
-  `NASC.RungeKuttaTableau.hasAutonomousOrder_of_collocation` (`NASC/InitialValueProblems.lean`)
+  `NASC.RungeKuttaTableau.hasAutonomousOrder_of_collocation` (`NASC/InitialValueProblems/Order.lean`)
   states (iii), `sorry`; the others are not stated.
 
 ### Linear multistep methods
@@ -7105,7 +7103,7 @@ boundary value problems are in Section 16.
   equals HNW's labelled sums; a version over ordered trees divides by the ordered weight
   instead. Missing infrastructure: formal series of vector fields and the Connes–Kreimer
   coproduct. Depends on 14.6. NASC: `NASC.RungeKuttaTableau.exists_update_bSeries`
-  (`NASC/InitialValueProblems.lean`) states (ii) over ordered trees with `orderedWeight`,
+  (`NASC/InitialValueProblems/OneStep.lean`) states (ii) over ordered trees with `orderedWeight`,
   `sorry`; (i), (iii) and (iv) are not stated.
 
 ## 15. Stiff problems, differential-algebraic equations, and geometric integration
@@ -7153,7 +7151,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   statement carries `det (1 - z A) ≠ 0` or works with the polynomial quotient; the stability
   domain should exclude the zeros of the denominator. Statable and provable at the pins;
   (iv) depends on 14.6. NASC: the definition `NASC.RungeKuttaTableau.stabilityFunction` and
-  `NASC.RungeKuttaTableau.stabilityFunction_eq_detRatio` (`NASC/StiffAndGeometric.lean`) state
+  `NASC.RungeKuttaTableau.stabilityFunction_eq_detRatio` (`NASC/StiffAndGeometric/Stability.lean`) state
   (ii), proved; (i), (iii), (iv) are not stated.
 
 * **15.3. Padé approximations and the Ehle conjecture.** For
@@ -7181,7 +7179,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   provable at the pins; (iii) needs order stars or the Ehle–Wanner–Hairer–Nørsett argument (the
   argument principle on Mathlib's winding numbers is not available in this form). NASC:
   `NASC.expPade_isAStable_iff`, with `NASC.IsAStable P Q` (the conjunct form of (iii): `Q z ≠ 0`
-  and `‖P z / Q z‖ ≤ 1` for `re z ≤ 0`) (`NASC/StiffAndGeometric.lean`), states (iii), `sorry`;
+  and `‖P z / Q z‖ ≤ 1` for `re z ≤ 0`) (`NASC/StiffAndGeometric/Stability.lean`), states (iii), `sorry`;
   (i) and (ii) are not stated.
 
 * **15.4. A-stable implicit Runge–Kutta methods.** For every $s\in\mathbb N$:
@@ -7233,7 +7231,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   definition through the root condition of the lower-degree polynomial differs from HW's at that
   point; for (i) this is harmless because nearby `μ` with `Re μ < 0` already fail. (iii) needs
   the normalization made explicit. Statable at the pins; depends on 14.10–14.11. NASC:
-  `NASC.multistep_order_le_two_of_isMultistepAStable` (`NASC/StiffAndGeometric.lean`) states (i),
+  `NASC.multistep_order_le_two_of_isMultistepAStable` (`NASC/StiffAndGeometric/Stability.lean`) states (i),
   `sorry`; (ii)–(iv) are not stated.
 
 ### Nonlinear stability
@@ -7277,7 +7275,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   statable and provable at the pins; (ii)–(iii) need the construction of test problems from `Z`
   (Burrage–Butcher). Depends on 15.1, 15.4. NASC:
   `NASC.RungeKuttaTableau.norm_update_sub_le_of_algebraicStability`
-  (`NASC/StiffAndGeometric.lean`) proves (i).
+  (`NASC/StiffAndGeometric/StiffEquations.lean`) proves (i).
 
 ### Differential-algebraic equations and exponential integrators
 
@@ -7317,7 +7315,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   give `q = 0`, the index `0`. (i)–(iv) are statable and provable at the pins ((ii) needs the
   Jordan form of a nilpotent matrix, which Mathlib does not state in matrix form); (v) needs a
   definition of the differentiation index. NASC: `NASC.exists_weierstrassDecomposition`
-  (`NASC/StiffAndGeometric.lean`) proves (i).
+  (`NASC/StiffAndGeometric/StiffEquations.lean`) proves (i).
 
 * **15.10. Runge–Kutta and multistep methods for index-1 problems.** Consider
   the **semi-explicit** system $y'=f(y,z)$, $0=g(y,z)$, with
@@ -7391,7 +7389,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   state boundedness as a hypothesis with an explicit bound `K`. A contraction-semigroup version with
   globally Lipschitz `g` and Lipschitz `F` (rate `M h/(2L)(e^{Lnh} - 1)`) is statable now; the
   parabolic version needs analytic semigroups and fractional powers. NASC:
-  `NASC.exponentialEuler_error_le` (`NASC/StiffAndGeometric.lean`) states that contraction-semigroup
+  `NASC.exponentialEuler_error_le` (`NASC/StiffAndGeometric/StiffEquations.lean`) states that contraction-semigroup
   version (with `α = 0`, `β = 1`).
 
 ### Geometric integration
@@ -7428,7 +7426,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   `B (f u) u + B u (f u) = 0`; (iv) needs irreducibility, otherwise a tableau with duplicated stages
   is a counterexample. (i)–(iii) are statable and provable at the pins, (iv)–(v) are statable.
   Depends on 15.7 for `M`. NASC: `NASC.RungeKuttaTableau.quadratic_update_eq`
-  (`NASC/StiffAndGeometric.lean`) states (i) for symmetric `B` with `B x (f x) = 0`, proved.
+  (`NASC/StiffAndGeometric/GeometricIntegration.lean`) states (i) for symmetric `B` with `B x (f x) = 0`, proved.
 
 * **15.15. Backward error analysis.** For a one-step method
   $y_{n+1}=\Phi_h(y_n)$ applied to $y'=f(y)$, the **modified equation** is
@@ -7461,7 +7459,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   be the largest integer with `hN ≤ h₀`, i.e. `Nat.floor (h₀ / h)`, which needs `h > 0`; the
   constants are real numbers, not asymptotic. (i)–(iii) are statable at the pins; (iv) needs
   complex-analytic flows on balls. Depends on 14.6 or 14.16 for the series. NASC:
-  `NASC.modifiedField_firstCorrection_eq` (`NASC/StiffAndGeometric.lean`) states only the
+  `NASC.modifiedField_firstCorrection_eq` (`NASC/StiffAndGeometric/GeometricIntegration.lean`) states only the
   identification of `f_2` from second-order expansions, proved; (i)–(iv) are not stated.
 
 * **15.16. Long-time energy conservation.** Let $H:D\to\mathbb R$ be analytic
@@ -7486,7 +7484,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   for `n h ≤ e^{h₀/(2h)}`, with the constants independent of `n` and `h ≤ h₁`. Pitfall: the
   hypothesis "numerical solution stays in `K`" is a hypothesis on the whole orbit up to `n`;
   the `O`-terms must be explicit constants. (i) is statable at the pins; (ii)–(iii) depend on
-  15.15. NASC: `NASC.energy_error_le_of_modifiedEnergy` (`NASC/StiffAndGeometric.lean`) states
+  15.15. NASC: `NASC.energy_error_le_of_modifiedEnergy` (`NASC/StiffAndGeometric/GeometricIntegration.lean`) states
   the final triangle-inequality step from (ii) and a bound `|H̃ - H| ≤ C h^p`, proved.
 
 * **15.17. Splitting methods.** Let $y'=f^{[1]}(y)+f^{[2]}(y)$ with flows
@@ -7513,7 +7511,7 @@ $\mathbb C^N$ with norm $\|\cdot\|$. A Runge–Kutta method is
   Pitfall: (iii) compares with `exp` of a perturbed exponent; a logarithm formulation would
   need `NormedSpace.log`, defined only near `1`. All statable at the pins; (iv) follows from
   the TauCeti flow theorem. NASC: `NASC.strang_exp_sub_corrected_exp_isBigO`
-  (`NASC/StiffAndGeometric.lean`) proves (iii) in a complete normed real algebra.
+  (`NASC/StiffAndGeometric/GeometricIntegration.lean`) proves (iii) in a complete normed real algebra.
 
 ## 16. Finite difference methods for differential equations
 
@@ -7565,7 +7563,7 @@ entrywise.
   $\lambda_{\max}$, and $\|L_h\|\,\|L_h^{-1}\|=\cot^2(\pi h/2)$ for $N\ge2$. Pitfall: for $N=1$ the
   matrix is empty and every norm is $0$; Mathlib's inverse is $0$ for a singular matrix, so (iv)
   must come after positive definiteness. Everything is statable at the pins. NASC:
-  `NASC.tridiagonalToeplitz_mulVec_sine` (`NASC/FiniteDifferences.lean`) states (i);
+  `NASC.tridiagonalToeplitz_mulVec_sine` (`NASC/FiniteDifferences/Stability.lean`) states (i);
   (ii)–(iv) have no declaration.
 
 * **16.3. Five-point Laplacian and the discrete maximum principle.** Let
@@ -7603,7 +7601,7 @@ entrywise.
   positive definite and a nonsingular M-matrix, with entrywise positive inverse. Pitfall: `ℕ`
   subtraction makes `v (i - 1) j` equal `v i j` at $i=0$, so every interior statement needs $0<i<N$
   explicitly. Statable at the pins. NASC: `NASC.fivePoint_nonpos_of_boundary_nonpos`
-  (`NASC/FiniteDifferences.lean`) states (ii) and is proved; (i) and (iii) have no declaration.
+  (`NASC/FiniteDifferences/Stability.lean`) states (ii) and is proved; (i) and (iii) have no declaration.
 
 * **16.4. Convergence of the five-point scheme.** Let $u\in C^4(\bar\Omega)$
   solve $-\Delta u=f$ in $\Omega=(0,1)^2$, $u=g$ on $\partial\Omega$, and let
@@ -7631,7 +7629,7 @@ entrywise.
   most the same bound, since $h^2(N-1)^2\le1$. The existence of $U$ is the invertibility in
   16.3(iii) and is a separate conjunct, not a hypothesis hidden in a junk inverse. Depends on
   16.3(i) and (ii). Statable at the pins. NASC: `NASC.fivePoint_error_le_of_defect`
-  (`NASC/FiniteDifferences.lean`) is the comparison step, from an interior defect bound $h^2M/12$ to
+  (`NASC/FiniteDifferences/Stability.lean`) is the comparison step, from an interior defect bound $h^2M/12$ to
   the error bound $h^2M/96$ with $M=M_{xxxx}+M_{yyyy}$, proved; the composition with 16.3(i) and
   part (ii) have no declaration.
 
@@ -7676,7 +7674,7 @@ entrywise.
   strongly continuous; the uniform form needs no continuity and is the one to state. Statable at the
   pins. The theorem for Tau Ceti semigroups is in the open roadmap PR #3214
   (LaxEquivalenceAndFiniteDifferenceSchemes, Layer 1, sections 1.2–1.5). NASC:
-  `NASC.stable_iff_convergent_of_consistent` (`NASC/FiniteDifferences.lean`), uniform form, proved.
+  `NASC.stable_iff_convergent_of_consistent` (`NASC/FiniteDifferences/Stability.lean`), uniform form, proved.
 
 * **16.6. Von Neumann analysis.** Consider the two-level scheme
   $\sum_{k=-\gamma}^{\delta}b_k(\mu)u^{n+1}_{\ell+k}=
@@ -7716,7 +7714,7 @@ entrywise.
   the singular circulant is $0$ and the criterion fails (checked in PR #3214, section 2.3). Statable
   at the pins. The periodic criterion over all grid sizes is in the open roadmap PR #3214, sections
   2.2–2.3; (i) on $\ell^2(\mathbb Z)$, (ii) and (iii) are not. NASC:
-  `NASC.vonNeumann_power_bounded_iff` (`NASC/FiniteDifferences.lean`) proves the fixed-$N$ periodic
+  `NASC.vonNeumann_power_bounded_iff` (`NASC/FiniteDifferences/Stability.lean`) proves the fixed-$N$ periodic
   criterion.
 
 * **16.7. The CFL condition.** The **numerical domain of dependence** of a
@@ -7740,7 +7738,7 @@ entrywise.
   $|\nu|\le1$; (ii) the condition is not sufficient: the forward Euler centred scheme of 16.8
   satisfies it and is unstable. The proof of (i) takes data that vanish on the numerical domain of
   dependence and equal $1$ at $-aT$. Statable at the pins. NASC:
-  `NASC.cfl_of_threePoint_convergence` (`NASC/FiniteDifferences.lean`) proves (i) for $r=1$.
+  `NASC.cfl_of_threePoint_convergence` (`NASC/FiniteDifferences/Stability.lean`) proves (i) for $r=1$.
   Conjunct (ii) depends on 16.8 and has no NASC statement.
 
 * **16.9. The θ-method for the heat equation.** Let $A$ be the matrix
@@ -7767,7 +7765,7 @@ entrywise.
   semidefinite $A$), not assumed through Mathlib's junk inverse; at $\theta=\frac12$ the expression
   $1/(2-4\theta)$ is junk $0$ in Lean, so the two cases stay separate. Depends on 16.2. Statable at
   the pins. The periodic analogue is in the open roadmap PR #3214, section 2.4. NASC:
-  `NASC.norm_heatThetaMatrix_pow_le_one` (`NASC/FiniteDifferences.lean`) proves the contractivity bound.
+  `NASC.norm_heatThetaMatrix_pow_le_one` (`NASC/FiniteDifferences/Stability.lean`) proves the contractivity bound.
 
 ### Stability tools for the method of lines
 
@@ -7792,7 +7790,7 @@ entrywise.
   $N\ge1$; (iii) the family statement for fixed $N$. Statable at the pins. The Ritt and Kreiss
   resolvent conditions are distinguished, but the matrix theorem is not stated, in the
   BanachAlgebras roadmap on main, section 2.2. NASC: `NASC.kreissConstant` and
-  `NASC.kreissConstant_le_iSup_pow_and_le` (`NASC/FiniteDifferences.lean`), $\ell^2$ norm only,
+  `NASC.kreissConstant_le_iSup_pow_and_le` (`NASC/FiniteDifferences/Stability.lean`), $\ell^2$ norm only,
   `sorry`.
 
 * **16.11. Logarithmic norm.** For a norm on $\mathbb C^m$ and
@@ -7862,7 +7860,7 @@ entrywise.
   TVD statement for a seminorm or convex functional in place of positivity. Pitfall: the Pi order
   makes `0 ≤ v` entrywise, as intended, but `0 < v` would mean "nonnegative and somewhere positive",
   so strict statements must be entrywise. Statable at the pins. NASC: `NASC.shuOsher_nonneg`
-  (`NASC/FiniteDifferences.lean`) states (i) with the stages given explicitly and without the
+  (`NASC/FiniteDifferences/Stability.lean`) states (i) with the stages given explicitly and without the
   row-sum condition $\sum_{j<i}p_{ij}=1$, proved; (ii) and (iii) have no declaration.
 
 ### Monotone schemes for viscosity solutions
@@ -7896,7 +7894,7 @@ entrywise.
   *Lean target.* Carriers: `UpperSemicontinuousOn`, `LowerSemicontinuousOn`, `IsLocalMaxOn`,
   `TendstoUniformlyOn`, `ContDiff ℝ ∞` test functions on a finite-dimensional inner product space,
   and the project's `NASC.IsDegenerateElliptic`, `NASC.IsViscositySubsolution` and
-  `NASC.IsViscositySupersolution` (`NASC/ViscositySolutions.lean`), which take the operator as
+  `NASC.IsViscositySupersolution` (`NASC/ViscositySolutions/MonotoneSchemes.lean`), which take the operator as
   `F x r p X` (point, value, gradient, Hessian), so that it is local by construction. TauCeti's
   viscosity notions at the pin are for the Monge–Ampère equation only. Conjuncts: (i) under
   monotonicity, stability and consistency, the half-relaxed limits are a viscosity sub- and
@@ -7908,7 +7906,7 @@ entrywise.
   the theorem applies. Statable at the pins; boundary conditions in the viscosity sense need no
   further infrastructure because they are part of $F$ on $\bar\Omega$. The open roadmap PR #2801
   (HamiltonJacobiAndConservationLaws, Layer 4) owns first-order viscosity solutions, not this scheme
-  theorem. NASC: `NASC.exists_uniformLimit_of_monotoneScheme` (`NASC/ViscositySolutions.lean`)
+  theorem. NASC: `NASC.exists_uniformLimit_of_monotoneScheme` (`NASC/ViscositySolutions/MonotoneSchemes.lean`)
   proves (i)–(ii) for continuous degenerate elliptic `F`.
 
 ## 17. Hyperbolic conservation laws and finite volume methods
@@ -7966,7 +7964,7 @@ von Neumann analysis, is in section 16.
   shown to have it. Statable at the pins. The open roadmap PR
   #2801 (HamiltonJacobiAndConservationLaws, section 5.1) owns the scalar case with $C^1$ curves and
   these Burgers checks. NASC:
-  `NASC.isWeakConservationLaw_singleJump_iff` (`NASC/ConservationLaws.lean`) proves (i).
+  `NASC.isWeakConservationLaw_singleJump_iff` (`NASC/ConservationLaws/Basic.lean`) proves (i).
 
 * **17.3. Kružkov's theorem.** Let $f$ be Lipschitz and
   $u_0\in L^\infty(\mathbb R^d)$. There is exactly one entropy solution
@@ -8005,7 +8003,7 @@ von Neumann analysis, is in section 16.
   Statable at the pins for $d=1$; $d\ge2$ needs only the space variable of 17.1. The open roadmap PR
   #2801, Layer 6 (sections 6.1–6.4), owns (i)–(iv) in every dimension for locally Lipschitz flux;
   (v)–(vii) are not there. NASC: `NASC.exists_scalarEntropySolution_and_contraction`
-  (`NASC/ConservationLaws.lean`) states existence and (iv), hence uniqueness, for locally
+  (`NASC/ConservationLaws/Basic.lean`) states existence and (iv), hence uniqueness, for locally
   Lipschitz $f$, `sorry`.
 
 * **17.4. The scalar Riemann problem.** Let $d=1$ and let $u_0$ equal $u_L$
@@ -8032,7 +8030,7 @@ von Neumann analysis, is in section 16.
   used only for $f'(u_L)\le x/t\le f'(u_R)$, as in the project's statement. Depends on 17.3 for the
   identification with the entropy solution. Statable at the pins. The open roadmap PR #2801, section
   5.4, owns this for uniformly convex $f$. NASC:
-  `NASC.isScalarEntropySolution_riemann_shock` (`NASC/ConservationLaws.lean`)
+  `NASC.isScalarEntropySolution_riemann_shock` (`NASC/ConservationLaws/Basic.lean`)
   proves (i) for convex $f$. `NASC.isScalarEntropySolution_rarefaction`
   (`NASC/ConservationLaws/Rarefaction.lean`) proves (ii).
 
@@ -8067,7 +8065,7 @@ von Neumann analysis, is in section 16.
   weak-solution limit; (ii) with a discrete entropy inequality and a consistent numerical entropy
   flux, the limit satisfies the entropy inequality. Hypotheses: $\Delta t/\Delta x=\lambda$ fixed or
   bounded, $\Delta x\to0$, a uniform $L^\infty$ bound. Statable at the pins. NASC:
-  `NASC.isWeakConservationLaw_of_finiteVolume_limit` (`NASC/ConservationLaws.lean`) states (i) for
+  `NASC.isWeakConservationLaw_of_finiteVolume_limit` (`NASC/ConservationLaws/Basic.lean`) states (i) for
   three-point fluxes, `sorry`; (ii) has no declaration.
 
 * **17.7. Convergence of monotone schemes.** Let $f$ be Lipschitz,
@@ -8092,7 +8090,7 @@ von Neumann analysis, is in section 16.
   Lipschitz, $u_0\in L^1\cap BV$, monotonicity of the update on the range of the data (the CFL-type
   condition). Infrastructure: Helly's selection theorem in $L^1_{\mathrm{loc}}$ for functions of
   uniformly bounded variation, absent from both libraries. Depends on 17.3, 17.5 and 17.6. NASC:
-  `NASC.monotoneUpdate_entropy_inequality` (`NASC/ConservationLaws.lean`) states (i), the main
+  `NASC.monotoneUpdate_entropy_inequality` (`NASC/ConservationLaws/Basic.lean`) states (i), the main
   ingredient rather than the theorem, proved; (ii)–(iii) have no declaration.
 
 * **17.8. Order barriers for monotone and positive schemes.** Two
@@ -8133,7 +8131,7 @@ von Neumann analysis, is in section 16.
   Cauchy–Schwarz inequality for $\beta$ and the translation case), with the defect expansion as a
   separate statement with an explicit $O(\Delta x^3)$ bound under bounds on the third derivatives.
   Statable at the pins. NASC: `NASC.exists_int_eq_of_positive_stencil_secondMoment`
-  (`NASC/ConservationLaws.lean`) states the fully discrete analogue (a nonnegative stencil with the
+  (`NASC/ConservationLaws/Basic.lean`) states the fully discrete analogue (a nonnegative stencil with the
   first two moments of a shift by $\nu$ is that shift), proved; (i)–(iii) as stated have no
   declaration.
 
@@ -8209,7 +8207,7 @@ von Neumann analysis, is in section 16.
   the front-tracking estimate. Pitfall: all four sides can be infinite unless the variation is
   finite, so they are stated in `ℝ≥0∞` or under $\mathrm{TV}(u_0)<\infty$. Depends on 17.3 and 17.7.
   Statable at the pins, with the viscous equation needing the existence theory that PR #2801,
-  section 6.3, owns. NASC: `NASC.upwind_L1_error_le_sqrt_mesh` (`NASC/ConservationLaws.lean`) states
+  section 6.3, owns. NASC: `NASC.upwind_L1_error_le_sqrt_mesh` (`NASC/ConservationLaws/Basic.lean`) states
   (iii) for the upwind scheme for $u_t+au_x=0$, $a>0$, against the exact translate, `sorry`.
 
 * **17.11. Entropy-conservative and entropy-stable fluxes (Tadmor).** Let
@@ -8245,7 +8243,7 @@ von Neumann analysis, is in section 16.
   $Q\ge0$ is entropy stable; (iv) the explicit fluxes for Burgers with $\eta=u^2/2$ and with
   $\eta=-\log u$. Pitfall: for (iii) $w$ must be strictly increasing, so $\eta$ strictly convex with
   $\eta''>0$, not only convex. Statable at the pins. NASC: `NASC.tadmor_cell_entropy_le`
-  (`NASC/ConservationLaws.lean`) states the algebraic core of (ii) for a single cell, proved.
+  (`NASC/ConservationLaws/Basic.lean`) states the algebraic core of (ii) for a single cell, proved.
 
 ### Systems in one space dimension
 
@@ -8274,7 +8272,7 @@ von Neumann analysis, is in section 16.
   states in $U$; (iii) uniqueness among such solutions. Pitfall: eigenvectors are determined only up
   to scale, so genuine nonlinearity is stated for the given field and must be invariant under
   rescaling. Statable at the pins. NASC: `NASC.exists_selfSimilar_riemann_solution`
-  (`NASC/ConservationLaws.lean`) states a weak self-similar solution with small variation, without
+  (`NASC/ConservationLaws/Basic.lean`) states a weak self-similar solution with small variation, without
   the wave structure, the admissibility or the uniqueness of (ii)–(iii), `sorry`.
 
 * **17.15. Existence and stability for small total variation.** Let the
@@ -8303,7 +8301,7 @@ von Neumann analysis, is in section 16.
   Infrastructure: front tracking (wave interaction potentials and Glimm functionals) exists in
   neither library. Pitfall: the semigroup acts on functions, and `=ᵐ[volume]` identities are needed
   for the semigroup law, because pointwise values of $L^1$ data are not determined. Depends on
-  17.14. NASC: `NASC.exists_smallVariation_conservation_semigroup` (`NASC/ConservationLaws.lean`)
+  17.14. NASC: `NASC.exists_smallVariation_conservation_semigroup` (`NASC/ConservationLaws/Basic.lean`)
   states (i)–(ii) without the Lax conditions, `sorry`; (iii) has no declaration.
 
 ## 18. Galerkin and finite element methods for elliptic problems
@@ -8362,7 +8360,7 @@ section 21.
   conditions with the same $\alpha$. Pitfall: the inf-sup constant as a real `⨅` of a `⨆` is junk on
   the trivial space and for unbounded quotients; state it as the existence of $\alpha>0$ with the
   inequality. Statable at the pins; (iii) is Mathlib's Lax–Milgram. NASC:
-  `NASC.bijective_iff_infSup_of_reflexive` (`NASC/Galerkin.lean`) states (i); (ii) has no
+  `NASC.bijective_iff_infSup_of_reflexive` (`NASC/Galerkin/VariationalAndMixed.lean`) states (i); (ii) has no
   declaration.
 
 * **18.2. Discrete well-posedness and Fortin's criterion.** Let
@@ -8390,7 +8388,7 @@ section 21.
   operator gives $\alpha_h\ge\gamma_h\alpha$; (iv) conversely, $\alpha_h>0$ gives a linear
   idempotent Fortin operator with $\gamma_h=\alpha_h/\|a\|$ on Hilbert spaces. Pitfall:
   $\alpha_h/\|a\|$ is junk $0$ for $a=0$, but then $\alpha_h=0$ and (iv) is vacuous. Statable at the
-  pins. NASC: `NASC.norm_restrict_ge_of_fortin` (`NASC/Galerkin.lean`) states (iii) and is proved;
+  pins. NASC: `NASC.norm_restrict_ge_of_fortin` (`NASC/Galerkin/VariationalAndMixed.lean`) states (iii) and is proved;
   (i), (ii) and (iv) have no declaration.
 
 * **18.3. Quasi-optimality: Céa, Babuška, Xu–Zikatanov.** In the setting of
@@ -8417,7 +8415,7 @@ section 21.
   are Hilbert spaces and $\{0\}\ne V_h\ne V$; (iv) Céa's $\|a\|/\alpha$ and the symmetric
   $(\|a\|/\alpha)^{1/2}$ in the energy norm. Pitfall: the condition $V_h\ne\{0\}$ in (iii) is
   needed: for $V_h=\{0\}$ the stability hypothesis holds for every $\alpha_h$, while the error is
-  $\|u\|$. Statable at the pins. NASC: `NASC.norm_galerkinError_le_of_infSup` (`NASC/Galerkin.lean`)
+  $\|u\|$. Statable at the pins. NASC: `NASC.norm_galerkinError_le_of_infSup` (`NASC/Galerkin/VariationalAndMixed.lean`)
   proves (ii) and is proved; `NASC.norm_galerkinError_le_of_infSup_hilbert` states (iii) with
   $V_h\ne\{0\}$ and a Banach $W$; (iv) has no declaration here (the energy-norm bound is
   part of 18.13).
@@ -8462,7 +8460,7 @@ section 21.
   the pins. TauCeti's
   `TauCeti.PDE.norm_sub_le_of_sub_sub_mem_w1p0Submodule_of_forall_energyFormH1_eq` is the continuous
   analogue for the Dirichlet problem, not a Galerkin estimate. NASC:
-  `NASC.norm_galerkinError_le_strang` (`NASC/Galerkin.lean`) states (i) at a fixed $v_h$ and is
+  `NASC.norm_galerkinError_le_strang` (`NASC/Galerkin/VariationalAndMixed.lean`) states (i) at a fixed $v_h$ and is
   proved; (ii) and (iii) have no declaration.
 
 ### Sobolev space tools
@@ -8494,7 +8492,7 @@ section 21.
   spaces on Lipschitz boundaries exist in neither library, and the lifting needs boundary charts
   with a partition of unity, which TauCeti has for the trace. NASC: `NASC.fractionalBoundaryEnergy`,
   `NASC.frontierMeasure`, `NASC.range_frontierTrace_eq_setOf_fractionalBoundaryEnergy_lt_top` and
-  `NASC.exists_frontierTrace_fractionalBound` (`NASC/FiniteElements.lean`) state (i) and (ii),
+  `NASC.exists_frontierTrace_fractionalBound` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) state (i) and (ii),
   `sorry`; (iii) has no declaration.
 
 * **18.7. Elliptic regularity on convex and polygonal domains.** Let $A$
@@ -8527,7 +8525,7 @@ section 21.
   from both libraries; (i) needs approximation of a convex domain by smooth convex domains together
   with global $H^2$ estimates, of which TauCeti has the $C^2$ graph case
   `TauCeti.PDE.UniformlyEllipticOn.exists_lowerOrder_eq_of_contDiff_graph` without the uniform
-  bound. NASC: `NASC.exists_Wkp_two_of_convex_weakDirichlet` (`NASC/FiniteElements.lean`) states
+  bound. NASC: `NASC.exists_Wkp_two_of_convex_weakDirichlet` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) states
   (i), `sorry`.
 
 ### Conforming finite elements
@@ -8561,7 +8559,7 @@ section 21.
   but the polynomial must be identified with a Sobolev class through an a.e. equality. Statable at
   the pins. The main-branch roadmap SobolevPolynomialApproximation owns (ii) (Layer 3 and section
   4.1) and the compactness form (section 4.4). NASC: `NASC.exists_poly_sobolev_error_le_of_convex`
-  (`NASC/FiniteElements.lean`) states (i) on bounded convex domains for $p=2$, `sorry`.
+  (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) states (i) on bounded convex domains for $p=2$, `sorry`.
 
 * **18.10. Interpolation error estimates.** Let the mesh family be shape
   regular and let each element be affine equivalent to a reference element
@@ -8591,7 +8589,7 @@ section 21.
   with the scaling of seminorms, and point values of $W^{l,p}$ functions for $l>d/p$, which TauCeti
   has as continuous representatives on Lipschitz domains for $d<lp$. Depends on 18.8 and 18.9.
   SobolevPolynomialApproximation on main owns the affine scaling of seminorms (section 2.2). NASC:
-  `NASC.exists_scaled_lagrange_derivative_bound` (`NASC/FiniteElements.lean`) proves
+  `NASC.exists_scaled_lagrange_derivative_bound` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) proves
   the one-dimensional case for $C^r$ functions in the supremum norm.
 
 * **18.11. Quasi-interpolation.** On a shape-regular family there are
@@ -8675,7 +8673,7 @@ section 21.
   family whose spaces approximate $H^1_0$; (iii) the rate $h^r$ for $u\in H^{1+r}$. Pitfall:
   non-integer $r$ needs fractional Sobolev spaces; the integer case $r\in\{1,\dots,k\}$ is the
   statable one. Depends on 18.3 and 18.10. NASC: `NASC.galerkin_energy_error_le`
-  (`NASC/Galerkin.lean`) states the abstract energy-norm best approximation for a symmetric positive
+  (`NASC/Galerkin/VariationalAndMixed.lean`) states the abstract energy-norm best approximation for a symmetric positive
   semidefinite form, in squared form (no square roots), proved; (ii) and (iii) need the mesh
   infrastructure of 18.10 and have no declaration.
 
@@ -8699,7 +8697,7 @@ section 21.
   (`TauCeti.W1p0.valueL`). Conjuncts: (i) the abstract duality estimate from Galerkin orthogonality
   and an approximation property of the dual solutions; (ii) the rate $h^s$ under the smoothing
   property; (iii) the convex case $h^{k+1}$, from 18.7(i). Depends on 18.7 and 18.13. NASC:
-  `NASC.norm_weak_galerkinError_le_of_dualApproximation` (`NASC/Galerkin.lean`) states (i) and is
+  `NASC.norm_weak_galerkinError_le_of_dualApproximation` (`NASC/Galerkin/VariationalAndMixed.lean`) states (i) and is
   proved; (ii) and (iii) have no declaration.
 
 ### Nonconforming and discontinuous Galerkin methods
@@ -8740,7 +8738,7 @@ section 21.
   posedness; (iii) the energy error bound; (iv) the $L^2$ bound under smoothing. Pitfall: the
   penalty condition is strict, $\eta_0>n_\partial c_{\mathrm{tr}}^2$, and the constant in (i) is $0$
   at equality. Infrastructure: meshes with faces and the discrete trace inequality of 18.12. NASC:
-  `NASC.sipgForm` and `NASC.half_add_le_sipgForm` (`NASC/Galerkin.lean`) state an abstract
+  `NASC.sipgForm` and `NASC.half_add_le_sipgForm` (`NASC/Galerkin/VariationalAndMixed.lean`) state an abstract
   coercivity inequality for the SIPG form under a trace bound and a penalty condition, over a
   finite set of faces, proved; (i)–(iv) as stated have no declaration.
 
@@ -8768,7 +8766,7 @@ section 21.
   project's `NASC.IsMixedSolution`. Conjuncts: (i) well posedness if and only if $a$ satisfies the
   two conditions of 18.1 on $K$ and $\beta>0$; (ii) the two a priori bounds. Pitfall: the
   restriction of $a$ to $K$ must be a form on the closed subspace $K$ with its own dual, not on $V$.
-  Depends on 18.1. NASC: `NASC.existsUnique_mixedSolution_of_infSup` (`NASC/Galerkin.lean`) proves the
+  Depends on 18.1. NASC: `NASC.existsUnique_mixedSolution_of_infSup` (`NASC/Galerkin/VariationalAndMixed.lean`) proves the
   sufficiency half for $a$ coercive on $K$. (ii) has no NASC statement.
 
 * **18.19. Mixed Galerkin approximation.** Let $V_h\subset V$ and
@@ -8800,7 +8798,7 @@ section 21.
   $\alpha_h,\beta_h>0$; (ii) the velocity bound with $c_h$; (iii) the pressure bound; (iv) the
   estimate of $\inf_{Z_h}$ by $\inf_{V_h}$; (v) quasi-optimality under uniform constants. Pitfall:
   $Z_h$ may be empty only if $\beta_h=0$, so (iv) needs $\beta_h>0$ before taking an infimum over
-  it. Depends on 18.18. NASC: `NASC.exists_mixed_quasi_optimal_constant` (`NASC/Galerkin.lean`) proves (v)
+  it. Depends on 18.18. NASC: `NASC.exists_mixed_quasi_optimal_constant` (`NASC/Galerkin/VariationalAndMixed.lean`) proves (v)
   with a constant depending only on $a$, $b$, $\alpha$ and $\beta$.
 
 * **18.20. Raviart–Thomas elements and the mixed Poisson problem.** The
@@ -8839,7 +8837,7 @@ section 21.
   property; (iv) the discrete inf-sup bound; (v) the error estimates. Infrastructure:
   $H(\mathrm{div};\Omega)$ (the degree $d-1$ case of the SobolevDifferentialForms roadmap on main,
   section 3.6, not yet in TauCeti), meshes, and normal traces on faces. Depends on 18.19. NASC:
-  `NASC.exists_raviartThomas_div_eq` (`NASC/FiniteElements.lean`) states (i) on the reference
+  `NASC.exists_raviartThomas_div_eq` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) states (i) on the reference
   space, written as $\mathbb P_k^d+x\,q$ with $q$ homogeneous of degree $k$ (the same space as
   $\mathbb P_k^d+x\,\mathbb P_k$), over a field of characteristic zero.
 
@@ -8874,7 +8872,7 @@ section 21.
   R^d$; (iv) the Taylor–Hood error estimate. Infrastructure: (i) needs a right inverse of the
   divergence (Bogovskiĭ's operator), which the SobolevDifferentialForms roadmap on main leaves out
   and no library has; (ii)–(iv) need meshes, bubbles and macroelement arguments. Depends on 18.19.
-  NASC: `NASC.exists_divergence_test_of_meanZero` (`NASC/FiniteElements.lean`) states (i), `sorry`.
+  NASC: `NASC.exists_divergence_test_of_meanZero` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`) states (i), `sorry`.
 
 ### Structure-preserving discretization
 
@@ -8910,7 +8908,7 @@ section 21.
   of the continuous complex on a simply connected Lipschitz domain with connected boundary; (ii)
   exactness of the polynomial complex; (iii) the commuting diagram; (iv) bounded commuting
   projections. Infrastructure: meshes, tangential and normal traces on faces, and the Sobolev de
-  Rham complex. NASC: `NASC.exists_gradient_of_curlFree_edgePolynomial` (`NASC/FiniteElements.lean`)
+  Rham complex. NASC: `NASC.exists_gradient_of_curlFree_edgePolynomial` (`NASC/FiniteElements/SobolevAndPolynomialSpaces.lean`)
   proves exactness of (ii) at $\mathrm N_k$.
 
 ## 19. Time-dependent, spectral and adaptive Galerkin methods, and eigenvalue approximation
@@ -8970,7 +8968,7 @@ spatial accuracy.
   function is $0$. Statable at the pins with the approximation property,
   elliptic regularity and the solution regularity as hypotheses; the finite
   element spaces that satisfy them are missing. NASC: `ritz_parabolic_error_le`
-  (TimeDependentGalerkin.lean) states the semidiscrete error bound
+  (`NASC/TimeDependentGalerkin/Parabolic.lean`) states the semidiscrete error bound
   $\|u_h(T)-u(T)\|\le\|u_h(0)-u(0)\|+\|\rho(0)\|+\|\rho(T)\|+\int_0^T\|\rho'\|$ with
   $\rho=R_hu-u$, for the solution equation $u'+Au=F$, a Galerkin solution in $S_h$ and the Ritz
   condition, under a positive operator and without rates. The proof uses the energy lemma
@@ -9007,7 +9005,7 @@ spatial accuracy.
   bound; both for all $n\ge0$, under $\|v_h-v\|\le Ch^r\|v\|_r$, with no
   relation between $k$ and $h$. Every time integral is a lower Lebesgue
   integral or carries integrability. Depends on 19.2. NASC:
-  `parabolic_timeStepping_error_le` (TimeDependentGalerkin.lean) proves
+  `parabolic_timeStepping_error_le` (`NASC/TimeDependentGalerkin/Parabolic.lean`) proves
   the accumulation of a uniform local defect $\delta$ into $n\delta$ for
   a positive operator and every $\theta\in[\tfrac12,1]$, an abstract ingredient only.
 
@@ -9032,7 +9030,7 @@ spatial accuracy.
   those of 19.2 together with the $L^2$ projection $P_h$. Pitfall: the factor
   $t^{-r/2}$ must not be written as a real power at $t=0$; quantify over $t>0$.
   Depends on 19.2. NASC: `exists_parabolic_smoothing_constant`
-  (TimeDependentGalerkin.lean), sorry; it is a finite-dimensional surrogate
+  (`NASC/TimeDependentGalerkin/Parabolic.lean`), sorry; it is a finite-dimensional surrogate
   bounding the semigroup difference by $C/t$ times the difference of the
   inverse operators, which is the operator form of the proof (Thomée's Lemma
   3.3), not the theorem.
@@ -9078,7 +9076,7 @@ spatial accuracy.
   for $q\ge2$. Pitfall: $|w|_s$ is infinite off $\mathcal D(A^{s/2})$, so the
   norms in (iii)–(iv) take values in $\mathbb R_{\ge0}\cup\{\infty\}$. NASC:
   `IsDGHeatStep` and `exists_dgHeatStep_error_le_pow`
-  (`NASC/TimeDependentGalerkin.lean`), proved; they state only the scalar step on
+  (`NASC/TimeDependentGalerkin/DiscontinuousTime.lean`), proved; they state only the scalar step on
   $[0,1]$ for $z\in[0,1]$, with local error $O(z^{2q})$, the ingredient behind
   (iv).
 
@@ -9128,7 +9126,7 @@ polynomial interpolation in $\mathbb P_N$ at the nodes indicated.
   $\sqrt{2/(2m-1)}$, for $m>1/2$; (iv) the interpolation estimate for $m>1/2$.
   Pitfall: for $u\notin H^m_p$ the right-hand sides are infinite; use `ENNReal`
   sums, or state the hypothesis as summability. Statable and provable at the
-  pins. NASC: `fourier_tail_sobolev_sq_le` (TimeDependentGalerkin.lean), proved;
+  pins. NASC: `fourier_tail_sobolev_sq_le` (`NASC/TimeDependentGalerkin/Spectral.lean`), proved;
   it is the coefficient form of the tail estimate behind (ii).
 
 * **19.8. Orthogonal projection errors.** Let $\pi_N^{\alpha,\beta}$ be the
@@ -9206,7 +9204,7 @@ polynomial interpolation in $\mathbb P_N$ at the nodes indicated.
   4.14. Depends on 19.8 and 19.9 (the LGL interpolation estimate) and on the
   first Strang lemma. Pitfall: the weighted derivative norms are infinite for
   nonsmooth data; quantify over $u\in B^m$. NASC:
-  `existsUnique_legendreGalerkin` (`NASC/TimeDependentGalerkin.lean`) proves (i).
+  `existsUnique_legendreGalerkin` (`NASC/TimeDependentGalerkin/Spectral.lean`) proves (i).
   The admitted `exists_legendreGalerkin_sobolev_error_bound` uses `legendre` (from
   `Polynomial.shiftedLegendre`) and states the error bound for $m=k=2$.
 
@@ -9255,7 +9253,7 @@ polynomial interpolation in $\mathbb P_N$ at the nodes indicated.
   when $V_h$ has dimension less than $k$ the discrete min–max is over an empty
   family, and a real infimum gives $0$, which would make (iii) false; restrict
   to $k\le\dim V_h$. Statable and largely provable at the pins. NASC:
-  `exists_variationalEigenvalue_minmax` (VariationalEigenproblems.lean), sorry;
+  `exists_variationalEigenvalue_minmax` (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), sorry;
   it states (ii) only.
 
 * **19.14. Convergence and absence of spurious modes.** In the setting of
@@ -9300,7 +9298,7 @@ polynomial interpolation in $\mathbb P_N$ at the nodes indicated.
   which needs Riesz projections by contour integrals. Pitfall: the $k$-th
   discrete eigenvalue does not exist for $k>\dim V_h$; state (i) eventually in
   $h$. Depends on 19.13. NASC: `exists_eigenvector_of_isCompactOperator_of_tendsto`
-  (VariationalEigenproblems.lean), proved; it gives only that a nonzero limit
+  (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved; it gives only that a nonzero limit
   of discrete eigenvalues is an eigenvalue of $T$.
 
 * **19.15. Rates: the double order for eigenvalues.** In the setting of 19.13
@@ -9339,7 +9337,7 @@ polynomial interpolation in $\mathbb P_N$ at the nodes indicated.
   $0$ when $E=\{0\}$; $E\ne0$ holds because $\lambda$ is an eigenvalue. Depends
   on 19.13, 19.14, and on the Bramble–Hilbert estimates of
   SobolevPolynomialApproximation. NASC: `rayleigh_error_eq_quadratic`
-  (VariationalEigenproblems.lean), proved; it is the Rayleigh-quotient identity
+  (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved; it is the Rayleigh-quotient identity
   behind (ii).
 
 ### A posteriori error estimation and adaptivity
@@ -9400,7 +9398,7 @@ polynomials of degree $k\ge1$, and $u_h\in V_h$ the Galerkin solution.
   functions, which must be taken from the polynomial pieces, not from a Sobolev
   trace, to avoid a.e. ambiguity. The mesh infrastructure is missing at the
   pins. NASC: `norm_error_le_of_weighted_residuals`
-  (VariationalEigenproblems.lean), proved; it is the abstract reliability step
+  (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved; it is the abstract reliability step
   from a residual representation and interpolation bounds.
 
 * **19.18. Prager–Synge identity and equilibrated fluxes.** Let $u\in
@@ -9445,7 +9443,7 @@ polynomials of degree $k\ge1$, and $u_h\in V_h$ the Galerkin solution.
   u+\sigma^*\|^2=\|\nabla u_h+\sigma^*\|^2$; (ii) the guaranteed bound $\|\nabla(u-u_h)\|\le\|\nabla
   u_h+\sigma^*\|$. Pitfall: the sign convention $\sigma=-\nabla u$ must match the divergence
   condition. Statable and provable at the pins. NASC:
-  `norm_sub_sq_add_norm_add_sq_eq_of_equilibrated` (VariationalEigenproblems.lean), proved; the
+  `norm_sub_sq_add_norm_add_sq_eq_of_equilibrated` (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved; the
   remaining work is the upstream statement and the bound (ii), a one-line corollary.
 
 * **19.19. Convergence and optimality of adaptive finite elements.** Let
@@ -9503,7 +9501,7 @@ polynomials of degree $k\ge1$, and $u_h\in V_h$ the Galerkin solution.
   proved or assumed. The class quasi-norm is a supremum over $N$ that can be
   infinite; take it in $\mathbb R_{\ge0} \cup\{\infty\}$. Depends on 19.17 and
   on the mesh closure estimate of Binev–Dahmen–DeVore, which is missing. NASC:
-  `exists_adaptive_error_contraction` (VariationalEigenproblems.lean), proved;
+  `exists_adaptive_error_contraction` (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved;
   it is the abstract step (i) from estimator reduction, reliability and
   quasi-orthogonality.
 
@@ -9562,7 +9560,7 @@ polynomials of degree $k\ge1$, and $u_h\in V_h$ the Galerkin solution.
   sequential on any topological space, so it applies to `WeakSpace` with no
   first countability. Pitfall: functionals with value $\top$ off $K$ must use
   `EReal` or `ℝ≥0∞`, not real values with junk outside. NASC:
-  `falk_obstacle_error_le` (VariationalEigenproblems.lean), proved; it is the
+  `falk_obstacle_error_le` (`NASC/VariationalEigenproblems/ErrorEstimates.lean`), proved; it is the
   abstract form of (i).
 
 ## 20. Multilevel and domain decomposition methods
@@ -9628,7 +9626,7 @@ of subdomains, unless stated otherwise.
   Hermitian positive definite $A_\ell$. Pitfall: at $\nu=0$,
   $\eta_0(0)=0^0/1=1$ needs Lean's convention $0^0=1$, which holds for
   `Monoid.npow`. Statable and provable at the pins. NASC: `norm_twoGrid_le`
-  (Multilevel.lean), proved; it is (ii) for one level with the inverse
+  (`NASC/Multilevel/SchwarzAndMultigrid.lean`), proved; it is (ii) for one level with the inverse
   approximation written $\|A^{-1}-B\|$.
 
 * **20.2. Multigrid W-cycle.** The **multigrid iteration** with cycle index
@@ -9654,7 +9652,7 @@ of subdomains, unless stated otherwise.
   the recursion formula; (ii) for $\gamma\ge2$ and every $\zeta'\in(0,1)$ a
   uniform $\underline\nu$ with $\|M_\ell\|_2\le\zeta'$ for all $\ell$, under
   the bounds $C_S$, $C_p$, $\bar C_p$. Depends on 20.1. NASC:
-  `exists_wCycle_uniform_bound` (Multilevel.lean), proved; it is the scalar
+  `exists_wCycle_uniform_bound` (`NASC/Multilevel/SchwarzAndMultigrid.lean`), proved; it is the scalar
   recurrence $M_{k+1}\le\eta+CM_k^\gamma$ behind (ii).
 
 * **20.3. Symmetric two-grid and V-cycle convergence.** In the setting of
@@ -9687,7 +9685,7 @@ of subdomains, unless stated otherwise.
   $C_A/(C_A+\nu)$ on every level. Hypotheses: $r=p^*$, Galerkin coarse
   matrices, $A_\ell\le W_\ell$, $\nu\ge2$ even. Pitfall: `spectralRadius` takes
   values in `ℝ≥0∞`; compare after `ENNReal.ofReal` of the norm. Depends on
-  20.1. NASC: `norm_symmetricTwoGrid_le` (Multilevel.lean) proves an
+  20.1. NASC: `norm_symmetricTwoGrid_le` (`NASC/Multilevel/SchwarzAndMultigrid.lean`) proves an
   energy-norm surrogate with an orthogonal coarse projection, bounding
   $\|S^m(1-P_V)S^m\|$ by $C\eta_0(2m)$.
 
@@ -9735,7 +9733,7 @@ of subdomains, unless stated otherwise.
   regularity), $\Lambda_k\ge\rho(A_k)$, $\Lambda_k\le Ch_k^{-2}$, $2\zeta^r<1$.
   Depends on 20.1–20.3 and on the finite element interpolation and $H^2$
   regularity, which are missing at the pins. NASC:
-  `fullMultigrid_dyadic_error_le` (Multilevel.lean), proved; it is the scalar
+  `fullMultigrid_dyadic_error_le` (`NASC/Multilevel/SchwarzAndMultigrid.lean`), proved; it is the scalar
   recursion behind (iv).
 
 ### Subspace correction
@@ -9772,7 +9770,7 @@ of subdomains, unless stated otherwise.
   $BA$ must be taken for the inner product $(B^{-1}\cdot,\cdot)$ or through
   `Matrix.IsHermitian.eigenvalues` of $B^{1/2}AB^{1/2}$; $BA$ is not symmetric
   for the original inner product. Statable and provable at the pins. NASC:
-  `exists_additiveInverse_isLeast_energy` (Multilevel.lean) proves
+  `exists_additiveInverse_isLeast_energy` (`NASC/Multilevel/SchwarzAndMultigrid.lean`) proves
   (i) and the minimum in (ii).
 
 * **20.6. The Xu–Zikatanov identity.** Let $A$ be symmetric positive definite
@@ -9797,7 +9795,7 @@ of subdomains, unless stated otherwise.
   bounded because the infimum is attained and bounded by a fixed decomposition,
   and on the trivial space the `sSup` of the empty set is $0$, consistent with
   $E=0$. Statable and provable at the pins. NASC: `projectionSweep` and
-  `norm_projectionSweep_sq_eq_xuZikatanov` (Multilevel.lean), sorry; they state
+  `norm_projectionSweep_sq_eq_xuZikatanov` (`NASC/Multilevel/SchwarzAndMultigrid.lean`), sorry; they state
   (i).
 
 * **20.7. Two-level convergence identity and optimal coarse spaces.** Let $A$
@@ -9828,7 +9826,7 @@ of subdomains, unless stated otherwise.
   Pitfall: for $V_c=V$, $K(V_c)=0$ and Lean's $0^{-1}=0$ turns the right side
   into $1$ while $E=0$; the hypothesis $V_c\ne V$ is necessary. Statable and
   provable at the pins. NASC:
-  `NASC.norm_twoLevel_sq_eq_coarseOptimization` (`NASC/Multilevel.lean`) proves (i)
+  `NASC.norm_twoLevel_sq_eq_coarseOptimization` (`NASC/Multilevel/SchwarzAndMultigrid.lean`) proves (i)
   after the change of variables $A=I$, with the hypothesis $V\ne\top$.
 
 ### Abstract Schwarz theory and domain decomposition
@@ -9880,7 +9878,7 @@ of subdomains, unless stated otherwise.
   ratio of extreme eigenvalues of an operator self-adjoint only for
   $a(\cdot,\cdot)$; state (iii) as the two Rayleigh bounds. Depends on 20.5.
   Statable and provable at the pins. NASC: `schwarz_rayleigh_bounds`
-  (Multilevel.lean), proved; it states (i)–(ii) for orthogonal projections, with
+  (`NASC/Multilevel/SchwarzAndMultigrid.lean`), proved; it states (i)–(ii) for orthogonal projections, with
   an overlap constant $D$ in place of $\omega(\rho(\mathcal E)+1)$.
 
 * **20.9. Two-level overlapping Schwarz.** Let $\Omega\subset\mathbb R^d$,
@@ -9916,7 +9914,7 @@ of subdomains, unless stated otherwise.
   $N_c$ and shape regularity; (ii) the sharpness of the linear dependence on
   $H/\delta$, as a family of examples. Depends on 20.8 and on a discrete
   Poincaré inequality in a boundary strip of width $\delta$, which is missing.
-  NASC: `schwarz_condition_bound_of_overlap_decomposition` (Multilevel.lean),
+  NASC: `schwarz_condition_bound_of_overlap_decomposition` (`NASC/Multilevel/SchwarzAndMultigrid.lean`),
   proved as a corollary of `schwarz_rayleigh_bounds`; it is the abstract step from a stable
   decomposition with constant $C(1+H/\delta)$ and a colouring bound.
 
@@ -9958,7 +9956,7 @@ of subdomains, unless stated otherwise.
   2D FETI-DP bound; (v) the equality of the BDDC and FETI-DP spectra apart from
   $1$. Depends on 20.8 and on discrete harmonic extension and the $\log(H/h)$
   discrete Sobolev inequality, which are missing. NASC:
-  `bddc_averaging_spectral_bounds` (Multilevel.lean), proved; it is the abstract
+  `bddc_averaging_spectral_bounds` (`NASC/Multilevel/SchwarzAndMultigrid.lean`), proved; it is the abstract
   step from a bound on the averaging operator to the spectral bounds.
 
 ## 21. Integral equations and boundary element methods
@@ -10020,7 +10018,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   integrable; integrability at each $x$ must be proved from $\alpha>0$ before
   the operator is defined. Statable and provable at the pins. NASC:
   `isCompactOperator_of_continuousKernel` proves (i) over `RCLike 𝕜`.
-  `isCompactOperator_of_small_diagonal_tails` (`NASC/IntegralEquations.lean`) proves a form of (ii)
+  `isCompactOperator_of_small_diagonal_tails` (`NASC/IntegralEquations/Fredholm.lean`) proves a form of (ii)
   with uniformly small diagonal tails.
 
 * **21.2. Fredholm alternative.** A **dual system** $\langle X,Y\rangle$ is a
@@ -10052,7 +10050,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   transpose. Pitfall: `Module.finrank` of an infinite-dimensional space is $0$,
   so (ii) must carry `FiniteDimensional` explicitly, not only the equality of
   `finrank`. Statable and provable at the pins. NASC:
-  `exists_fredholm_solution_iff_pairing` (IntegralEquations.lean); it
+  `exists_fredholm_solution_iff_pairing` (`NASC/IntegralEquations/Fredholm.lean`); it
   proves (iii) for Banach spaces over `RCLike 𝕜`.
 
 ### Projection and Nyström methods
@@ -10091,7 +10089,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   inverse of $\lambda-P_nK$ on $X$ must be `Ring.inverse` or a
   `ContinuousLinearEquiv`; `Ring.inverse` is $0$ when not invertible, so (iii)
   needs the invertibility in (i) as a conjunct for the same $n$. Depends on
-  21.1. NASC: `exists_projection_secondKind_bounds` (`NASC/IntegralEquations.lean`) proves
+  21.1. NASC: `exists_projection_secondKind_bounds` (`NASC/IntegralEquations/Fredholm.lean`) proves
   (i)–(iii) with unnamed constants, over `RCLike 𝕜`.
 
 * **21.7. Collectively compact approximation.** A set of linear operators
@@ -10123,7 +10121,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   $1-\|(I-A)^{-1}(A_n-A)A_n\|$ is nonpositive for small $n$, and real division
   by it gives junk; quantify over the $n$ with the strict inequality. Depends
   on 21.1. NASC: `eventually_secondKind_boundedInverse`
-  (IntegralEquations.lean); it states the eventual uniform inverse bound
+  (`NASC/IntegralEquations/Fredholm.lean`); it states the eventual uniform inverse bound
   without the explicit constants.
 
 * **21.8. Nyström method.** Let $K$ be continuous on $G\times G$ and let
@@ -10155,7 +10153,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   $\|\varphi-\varphi_n\|_\infty\le c\|(A-A_n)\varphi\|_\infty$. Pitfall: (ii)
   needs $G$ without isolated points, or a measure without atoms; for a Dirac
   measure $A_n=A$ is possible. Depends on 21.7. NASC:
-  `exists_nystrom_convergence` (IntegralEquations.lean) proves
+  `exists_nystrom_convergence` (`NASC/IntegralEquations/Fredholm.lean`) proves
   (iii)–(iv) and convergence over `RCLike 𝕜`. The rate in (v) has no NASC statement.
 
 ### Volterra equations
@@ -10186,7 +10184,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   Pitfall: $(t-s)^{-\alpha}$ at $t=s$ is the real power $0^{-\alpha}=0$ in Lean
   (`Real.rpow`), so the kernel must be specified on $s<t$ and integrated over
   $(0,t)$. Statable and provable at the pins. NASC: `exists_volterra_resolvent`
-  (IntegralEquations.lean), sorry; it states (i)–(ii).
+  (`NASC/IntegralEquations/Volterra.lean`), sorry; it states (i)–(ii).
 
 * **21.10. Piecewise polynomial collocation for Volterra equations.** Let
   $0=t_0<t_1<\dots<t_N=T$, $h_n=t_{n+1}-t_n$, $h=\max_nh_n$, and
@@ -10223,7 +10221,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   $\kappa\le m-1$; (v) the Gauss and Radau II cases. Pitfall: $C^m(D)$ on a
   closed triangle must be stated as `ContDiffOn` on the triangle or `ContDiff`
   of an extension. Depends on 21.9. NASC: `IsVolterraCollocation` and
-  `exists_volterraCollocation_error_le` (IntegralEquations.lean), sorry; they
+  `exists_volterraCollocation_error_le` (`NASC/IntegralEquations/Volterra.lean`), sorry; they
   state (i)–(ii).
 
 * **21.11. Graded meshes for weakly singular Volterra equations.** Consider
@@ -10246,7 +10244,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   the corollaries for $r=m/(1-\alpha)$ and $r=1$. Pitfall: as in 21.9, the
   singular kernel is undefined at $s=t$, and the junk value of `Real.rpow` must
   not enter the integral. Depends on 21.9 (weakly singular case) and 21.10.
-  NASC: `exists_graded_volterraCollocation_error_le` (IntegralEquations.lean),
+  NASC: `exists_graded_volterraCollocation_error_le` (`NASC/IntegralEquations/Volterra.lean`),
   sorry; it states (i) in the form $C(T/n)^{\min\{m,r(1-\alpha)\}}$ for every
   $r\ge1$.
 
@@ -10288,7 +10286,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   $\partial D$; the Bochner integral is $0$ when not integrable, so
   integrability against the surface measure must be proved first. NASC:
   `circleSingleLayer` and `exists_circleSingleLayer_normal_jump`
-  (`NASC/BoundaryElements.lean`), proved; they state the radial jump of the single
+  (`NASC/BoundaryElements/LayerPotentials.lean`), proved; they state the radial jump of the single
   layer on a circle, a special case of (iii).
 
 * **21.13. Mapping properties on Lipschitz boundaries.** Let
@@ -10326,7 +10324,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   empty set is junk; define it in `ℝ≥0∞` or on the dual space. The fundamental
   solution of the general constant-coefficient operator is missing. NASC:
   `newtonSingleLayer`, `boundaryHhalfNormSq`, `boundaryHminusHalfNorm` and
-  `exists_newtonSingleLayer_trace_bound` (BoundaryElements.lean), sorry; they
+  `exists_newtonSingleLayer_trace_bound` (`NASC/BoundaryElements/LayerPotentials.lean`), sorry; they
   state (i) for $V$ of the Laplacian at $s=0$ on continuous densities, with
   norms in `ℝ≥0∞`.
 
@@ -10355,7 +10353,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   statement with `ENNReal.toReal` of the $H^{-1/2}$ norm is vacuous where the
   norm is $\top$; state (i) on the completed space, or carry finiteness.
   Depends on 21.13. NASC: `exists_newtonSingleLayer_elliptic_bound`
-  (BoundaryElements.lean), sorry; it states (i) on continuous densities as an
+  (`NASC/BoundaryElements/LayerPotentials.lean`), sorry; it states (i) on continuous densities as an
   inequality in `ℝ≥0∞`, so the conclusion also gives finiteness of the
   $H^{-1/2}$ norm.
 
@@ -10388,7 +10386,7 @@ $$\Phi(x,y)=\frac1{2\pi}\log\frac1{|x-y|}\ (m=2),\qquad
   forms. Pitfall: the minimum over $S_\ell$ is attained because $S_\ell$ is
   finite-dimensional; as a real `⨅` it is correct, but `Metric.infDist` is the
   cleaner carrier. NASC: `NASC.eventually_galerkin_wellPosed_compactPerturbation`
-  (`NASC/BoundaryElements.lean`) proves (i)–(ii) with the NASC `bestApproximationError`.
+  (`NASC/BoundaryElements/LayerPotentials.lean`) proves (i)–(ii) with the NASC `bestApproximationError`.
 
 * **21.17. Boundary value problems by layer potentials.** Let $D\subset
   \mathbb R^m$, $m=2,3$, be a bounded domain of class $C^2$ with connected
@@ -10473,7 +10471,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   satisfies $Kx=y$; (iii) this $x$ lies in the orthogonal complement of the kernel of $K$. Pitfall:
   `tsum` of a non-summable family is $0$, so (ii) must sit under the summability conjunct, and the
   coefficient divides by $\sigma_n$, which needs $\sigma_n>0$. Statable and provable at the pins.
-  NASC: `NASC.exists_eq_image_iff_picard` (`NASC/Regularization.lean`); it states (i) and
+  NASC: `NASC.exists_eq_image_iff_picard` (`NASC/Regularization/LinearInverseProblems.lean`); it states (i) and
   (ii) and omits (iii).
 
 * **22.4. Moore–Penrose generalized inverse.** Let $K:X\to Y$ be bounded and
@@ -10518,7 +10516,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   series of 22.3, and the range is closed exactly when $K$ has finite rank. Pitfall: continuity of a
   partial map is continuity on the domain subtype, not of an extension by zero. Depends on 22.3 for
   (v). Statable at the pins. NASC: `NASC.generalizedInverseDomain` and
-  `NASC.exists_generalizedInverse_closedGraph` (`NASC/Regularization.lean`) give the domain and prove its
+  `NASC.exists_generalizedInverse_closedGraph` (`NASC/Regularization/LinearInverseProblems.lean`) give the domain and prove its
   density, the closed graph, the normal equation with minimality, and the boundedness criterion, but
   not the existence characterization of (i), the affine set of (ii), or (v).
 
@@ -10571,7 +10569,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   $\|x\|\le C\|Kx\|$ for all $x$. Pitfall: the convergence in the definition is uniform over the
   noisy data, which a plain `Tendsto` of one data path does not express. The singular system enters
   as in 22.3. Statable at the pins. NASC: `NASC.regularization_tendsto_of_noise_control`
-  (`NASC/Regularization.lean`), proved; it is the a priori convergence for one data path under
+  (`NASC/Regularization/LinearInverseProblems.lean`), proved; it is the a priori convergence for one data path under
   $\delta\|R_{\alpha(\delta)}\|\to0$. Conjuncts (ii)–(v) have no NASC declaration.
 
 * **22.6. Tikhonov regularization.** Let $K:X\to Y$ be bounded and linear,
@@ -10604,7 +10602,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   filter series; (iv) the a priori convergence, uniform over noisy data, when $\alpha(\delta)\to0$
   and $\delta^2/\alpha(\delta)\to0$. The bound in (iii) holds for every bounded $K$, so the Lean
   form need not assume compactness there. Depends on 22.5 for the definition of a scheme. NASC:
-  `NASC.exists_tikhonov_normal_solve` (`NASC/Regularization.lean`, with the operator
+  `NASC.exists_tikhonov_normal_solve` (`NASC/Regularization/LinearInverseProblems.lean`, with the operator
   `NASC.tikhonovNormalOp`), proved, gives (i) with the bound
   $1/(2\sqrt\alpha)$; the helpers `NASC.tikhonov_normal_inner`, `NASC.norm_le_of_tikhonov_normal`,
   `NASC.tikhonov_objective_eq_add_error` and `NASC.norm_tikhonov_exactData_le` are proved. The
@@ -10644,7 +10642,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   $K^*K$; (v) $o(\alpha)$ forces $x^\dagger=0$. Pitfall: `Real.rpow` with a zero base and exponent
   $2\nu>0$ is $0$, as wanted, but (iii) divides by $\|w\|$, so $w\ne0$ must stay a hypothesis.
   Depends on 22.6 and the singular system of 22.3. Statable at the pins. NASC:
-  `NASC.tikhonov_error_le_of_adjoint_source` (`NASC/Regularization.lean`), proved, gives (ii) at
+  `NASC.tikhonov_error_le_of_adjoint_source` (`NASC/Regularization/LinearInverseProblems.lean`), proved, gives (ii) at
   $\nu=1$ with $x^\dagger=K^*Kw$; (i) for $\nu<1$, (iii), (iv) and (v) are open.
 
 * **22.8. Discrepancy principle for Tikhonov regularization.** Let
@@ -10677,7 +10675,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   solutions converge to $x$, uniformly over the data; (v) if $x=K^*z$, the error is at most
   $2\sqrt{\|z\|\delta}$. Pitfall: nonemptiness of the constraint set uses the dense range when
   $\|y\|>\delta$. Statable at the pins. NASC: `NASC.exists_morozov_parameter`
-  (`NASC/Regularization.lean`) proves (iii) together with minimality and uniqueness when
+  (`NASC/Regularization/LinearInverseProblems.lean`) proves (iii) together with minimality and uniqueness when
   $\|y\|>\delta$, and omits (ii), (iv) and (v).
 
 * **22.9. Landweber iteration.** Let $K:X\to Y$ be compact and injective,
@@ -10704,7 +10702,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   Pitfall: the index $m$ counts $m+1$ gradient steps, and an off-by-one changes (ii). Depends on
   22.5 for the scheme. Statable at the pins. NASC: `NASC.landweberFilter`,
   `NASC.landweberFilter_norm_le_and_tendsto` and `NASC.exists_landweber_discrepancy_tendsto`
-  (`NASC/Regularization.lean`) prove (ii), (iii) and (v). (i) and (iv) have no NASC statement.
+  (`NASC/Regularization/LinearInverseProblems.lean`) prove (ii), (iii) and (v). (i) and (iv) have no NASC statement.
 
 * **22.10. Bregman distances and error estimates.** Let $U$ be a Banach
   space, $J:U\to\mathbb R\cup\{+\infty\}$ proper, convex and lower
@@ -10773,7 +10771,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   (`MeasurableSet.image_of_continuousOn_injOn`), which (ii) needs before $\mu_0(X)=1$ means
   anything. Depends on 24.13. Statable at the pins; the StochasticCalculus roadmap, §8.1, owns the
   Cameron–Martin space of a Gaussian measure on a Banach space. NASC:
-  `NASC.measure_cameronMartin_coordinates_eq_zero` (`NASC/BayesianInverseProblems.lean`); it
+  `NASC.measure_cameronMartin_coordinates_eq_zero` (`NASC/BayesianInverseProblems/GaussianPosterior.lean`); it
   is (iii) in coordinates, for i.i.d. standard normal coordinates; (i) and (ii) are missing.
 
 * **22.12. Bayes' theorem in function space.** Let $X$ be a separable Banach
@@ -10813,7 +10811,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   when $\Gamma$ is not positive semidefinite, so $\Gamma$ positive definite is a hypothesis.
   Statable at the pins. NASC: `NASC.gibbsLikelihood`, `NASC.posteriorMeasure`,
   `NASC.gaussianObservationPotential` and `NASC.gaussian_posterior_disintegrates`
-  (`NASC/BayesianInverseProblems.lean`), proved for Gaussian noise, with (i), (iii) and (iv).
+  (`NASC/BayesianInverseProblems/GaussianPosterior.lean`), proved for Gaussian noise, with (i), (iii) and (iv).
 
 * **22.13. Well-posedness of the posterior.** Let $H$ be a separable Hilbert
   space, $\mu_0$ a Gaussian measure on $H$, $X\subset H$ a separable Banach
@@ -10860,7 +10858,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   Hellinger distance on main is normalized as $2(1-\text{affinity})$, twice the square here; state
   second moments with `∫⁻` of $\|f\|^2$, since a Bochner integral of a non-integrable function is
   $0$. Depends on 22.12. Statable at the pins. NASC: `NASC.hellingerSq_le_of_exponential_moment`
-  (`NASC/BayesianInverseProblems.lean`) proves (ii) for the squared distance, using an
+  (`NASC/BayesianInverseProblems/PosteriorStability.lean`) proves (ii) for the squared distance, using an
   exponential-moment hypothesis and a data-dependence bound of the form
   $C\exp(\varepsilon\|u\|^2)$. (i) beyond positivity, (iii), and (iv) have no NASC statement.
 
@@ -10891,7 +10889,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   linear Gaussian case is the generalized Tikhonov functional. Pitfall: (iii) needs the density of
   $N(0,C)$, whose `Matrix.inv` is junk unless $C$ is positive definite. Depends on 22.12 and 22.13.
   Statable at the pins. NASC: `NASC.exists_mapEstimator_compactEmbedding`
-  (`NASC/BayesianInverseProblems.lean`); it states (i) and (ii) with continuity of $\Phi$ in
+  (`NASC/BayesianInverseProblems/MAPEstimation.lean`); it states (i) and (ii) with continuity of $\Phi$ in
   place of (iii) of 22.13, a weaker hypothesis under which the result still holds; (iii) and (iv)
   are missing.
 
@@ -10935,7 +10933,7 @@ indexed by $n\in\mathbb N$; for finite rank the sums below are finite.
   the formulas mean anything; the first observation here is $y_1$, while the KalmanFiltering
   roadmap's §3.1 puts it at time $0$. TauCeti main adds `Matrix.kalmanGain`,
   `Matrix.measurementUpdate` and `Matrix.riccatiMap`, not at the pin. Statable at the pins. NASC:
-  `NASC.kalman_posterior_eq_gaussian` (`NASC/BayesianInverseProblems.lean`), proved; one prediction
+  `NASC.kalman_posterior_eq_gaussian` (`NASC/BayesianInverseProblems/KalmanFilter.lean`), proved; one prediction
   and update step in information form, with positive semidefinite $C$, stated as a reweighting of
   the predicted law; the recursion, (i) over many steps and (iv) are missing.
 
@@ -11000,7 +10998,7 @@ is the fractional part, applied componentwise to vectors.
   $q$ rather than for the quantile; Mathlib's central limit theorem is normalized to variance one,
   and $\sigma=0$ gives the Dirac law, which `gaussianReal 0 0` is. Statable at the pins. NASC:
   `NASC.sampleMean`, `NASC.sampleVariance` and `NASC.sampleVariance_tendsto_and_coverage`
-  (`NASC/MonteCarlo.lean`) give the estimators and prove (ii) for $s_R^2$ and (iv).
+  (`NASC/MonteCarlo/Sampling.lean`) give the estimators and prove (ii) for $s_R^2$ and (iv).
 
 * **23.3. Importance sampling and the zero-variance measure.** Let $Z$ be an
   integrable random variable on $(\Omega,\mathcal F,P)$, let $\tilde P$ be a
@@ -11036,7 +11034,7 @@ is the fractional part, applied componentwise to vectors.
   almost surely under $P^*$; (vi) the product-density likelihood ratio is admissible. Pitfall: the
   second moments may be infinite and must be `∫⁻` in `ℝ≥0∞`; $L^*=\mathbb E|Z|/|Z|$ is $0$ on
   $\{Z=0\}$ in Lean, which is harmless because admissibility only constrains $\{Z\ne0\}$. Statable
-  at the pins. NASC: `NASC.importanceSampling_optimal_secondMoment` (`NASC/MonteCarlo.lean`);
+  at the pins. NASC: `NASC.importanceSampling_optimal_secondMoment` (`NASC/MonteCarlo/Sampling.lean`);
   it states (ii), (iii) and (iv) with `∫⁻`; (i), (v) and (vi) are missing.
 
 * **23.4. Metropolis–Hastings.** Let $E$ be a finite or countable set, let
@@ -11081,7 +11079,7 @@ is the fractional part, applied componentwise to vectors.
   hypothesis; $p(x,x)$ is defined by complement and must be shown nonnegative; the ratio divides by
   $\pi(x)$ and $q(x,y)$, where $\min(q(x,y),\pi(y)q(y,x)/\pi(x))$ avoids the second division.
   TauCeti main adds a finite-state `metropolisHastingsKernel`. Statable at the pins. NASC:
-  `NASC.metropolisHastings` and `NASC.metropolisHastings_detailedBalance` (`NASC/MonteCarlo.lean`)
+  `NASC.metropolisHastings` and `NASC.metropolisHastings_detailedBalance` (`NASC/MonteCarlo/Sampling.lean`)
   give (i)–(iii), with no summability hypothesis on the target; (iv) and (v) are
   missing.
 
@@ -11123,7 +11121,7 @@ is the fractional part, applied componentwise to vectors.
   Hardy–Krause variation is a supremum over partitions and needs `ℝ≥0∞` or an explicit boundedness
   hypothesis. Statable at the pins for (i) and (ii); (iii) needs the variation, which no library
   defines. NASC: `NASC.starDiscrepancy`, `NASC.faceDerivative` and
-  `NASC.quadrature_error_le_starDiscrepancy` (`NASC/MonteCarlo.lean`), sorry; (ii) under global
+  `NASC.quadrature_error_le_starDiscrepancy` (`NASC/MonteCarlo/QuasiMonteCarlo.lean`), sorry; (ii) under global
   `ContDiff ℝ s`, stronger than the hypothesis of the entry.
 
 * **23.6. Low-discrepancy sequences.** For an integer $b\ge2$ the **radical
@@ -11216,7 +11214,7 @@ is the fractional part, applied componentwise to vectors.
   worst-case error is a supremum over the unit ball and must be bounded before a real `sSup` is
   used; the CBC choice is a minimizer over a finite set of residues, so a tie needs either a rule or
   a hypothesis that covers every minimizer. Statable at the pins. NASC: `NASC.shiftedLatticeErrorSq`
-  and `NASC.shiftedLatticeErrorSq_le_of_cbc` (`NASC/MonteCarlo.lean`), sorry; they take the formula
+  and `NASC.shiftedLatticeErrorSq_le_of_cbc` (`NASC/MonteCarlo/QuasiMonteCarlo.lean`), sorry; they take the formula
   of (ii) as the definition and state (iii); (i), (ii) as an identity with the worst-case error,
   (iv) and (v) are missing.
 
@@ -11265,7 +11263,7 @@ is the fractional part, applied componentwise to vectors.
   the Euler–Maruyama example. Pitfall: $(\log\varepsilon)^2$ for $\varepsilon<e^{-1}$ is at least
   $1$, which the $\beta=\gamma$ case uses; the $N_\ell$ are ceilings and the cost bound must absorb
   the rounding. Depends on 23.11 for (iii). Statable at the pins. NASC:
-  `NASC.exists_multilevel_sample_budget` (`NASC/MonteCarlo.lean`), sorry; it states (ii) in the
+  `NASC.exists_multilevel_sample_budget` (`NASC/MonteCarlo/Multilevel.lean`), sorry; it states (ii) in the
   deterministic form; (i) and (iii) are missing.
 
 ### Stochastic differential equations
@@ -11310,7 +11308,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   process; completeness of the filtration is a hypothesis. Statable at the pins for $d=m=1$; the
   proof needs the missing existence of the Itô integral. The StochasticCalculus roadmap, §9.1, owns
   the theorem. NASC: `NASC.IsScalarStrongSDESolution` and `NASC.exists_scalarStrongSDESolution`
-  (`NASC/StochasticEquations.lean`), sorry; scalar case, with the integrability clause of the
+  (`NASC/StochasticEquations/TimeStepping.lean`), sorry; scalar case, with the integrability clause of the
   pitfall (almost surely, $s\mapsto a(s,X_s)$ integrable on every $[0,t]$), which the existence
   statement also concludes.
 
@@ -11352,7 +11350,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   Euler–Maruyama and Milstein truncations; (iii) $I_{(j,j)}=\frac12((\Delta W^j_n)^2-\Delta_n)$.
   Pitfall: the identity needs every multiple integral to exist, which must be a hypothesis or a
   consequence of the regularity assumptions. Depends on 23.9. NASC:
-  `NASC.exists_itoTaylor_local_remainder_bound` (`NASC/StochasticEquations.lean`), sorry; scalar,
+  `NASC.exists_itoTaylor_local_remainder_bound` (`NASC/StochasticEquations/TimeStepping.lean`), sorry; scalar,
   $f(x)=x$, the Milstein truncation, with the local mean-square remainder $O(h^3)$.
 
 * **23.11. Euler–Maruyama: strong order 1/2 and weak order 1.** The
@@ -11384,7 +11382,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   polynomial growth. Pitfall: the hypotheses include an initial error of order $\delta^{1/2}$ in
   mean square, which a uniform grid model must keep. Depends on 23.9; (ii) needs the Kolmogorov
   backward equation, which no library has. The StochasticCalculus roadmap, §9.6, owns the theorem.
-  NASC: `NASC.exists_eulerMaruyama_strong_error_bound` (`NASC/StochasticEquations.lean`), sorry;
+  NASC: `NASC.exists_eulerMaruyama_strong_error_bound` (`NASC/StochasticEquations/TimeStepping.lean`), sorry;
   scalar, uniform steps, with mean-square error $O(h)$, which implies (i); (ii) is missing.
 
 * **23.12. Milstein scheme: strong order 1.** Let $m=1$, let
@@ -11419,7 +11417,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   approximation for $dX^1=dW^1$, $dX^2=X^1dW^2$; (iv) coincidence with Euler–Maruyama for additive
   noise. Pitfall: `deriv` is $0$ at points of non-differentiability, so $C^2$ regularity must be a
   hypothesis. Depends on 23.9 and 23.10. NASC: `NASC.exists_milstein_strong_error_bound`
-  (`NASC/StochasticEquations.lean`), sorry; (i) for steps $h\le1$; (ii)–(iv) are missing.
+  (`NASC/StochasticEquations/TimeStepping.lean`), sorry; (i) for steps $h\le1$; (ii)–(iv) are missing.
 
 * **23.13. Mean-square stability of the stochastic θ-method.** Let
   $r,\sigma\in\mathbb R$ and consider geometric Brownian motion
@@ -11453,7 +11451,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   Pitfall: the recursion divides by $1-\theta r\Delta t$, so its nonvanishing is a hypothesis, and
   (ii) uses independence of the increment from $u_n$, which adaptedness to the Brownian filtration
   gives. Statable and provable at the pins. NASC: `NASC.theta_mean_square_stability`
-  (`NASC/StochasticEquations.lean`); it states (ii) and (iii); (i) and (iv) are missing.
+  (`NASC/StochasticEquations/TimeStepping.lean`); it states (ii) and (iii); (i) and (iv) are missing.
 
 * **23.16. Strong convergence for a parabolic SPDE.** Let $H$ be a separable
   Hilbert space and $A:D(A)\subset H\to H$ a linear operator with a complete
@@ -11495,7 +11493,7 @@ $\Delta W_n=W_{\tau_{n+1}}-W_{\tau_n}$.
   solution; (ii) the strong error bound with $\Delta t\lambda_J$ fixed; (iii) the white-noise heat
   equation with $\zeta<\frac12$. Pitfall: a cylindrical process is not $H$-valued, so a diagonal
   model by independent scalar Brownian motions with weights $q_j$ is the practical carrier. NASC:
-  `NASC.stochastic_convolution_spectral_error_le` (`NASC/StochasticEquations.lean`), sorry; the
+  `NASC.stochastic_convolution_spectral_error_le` (`NASC/StochasticEquations/TimeStepping.lean`), sorry; the
   linear case $f=0$, $u_0=0$, diagonal noise, under $\Delta t\lambda_N\ge1$ in place of a fixed
   ratio, with the mean-square error summed over modes in `ℝ≥0∞` (`∫⁻`); (i) and the semilinear case
   are missing.
@@ -11551,7 +11549,7 @@ approximation in section 6.
   subtraction needs $d\ge1$; levels are $1$-based here and $0$-based in a Lean index type, which
   shifts $|l|_1\le n+d-1$ to a sum below $n$. Statable at the pins for $u$ with continuous mixed
   second derivatives. NASC: `NASC.SparseGridIndex` and `NASC.card_sparseGridIndex`
-  (`NASC/ModelReduction.lean`) proves (i).
+  (`NASC/ModelReduction/Complexity.lean`) proves (i).
 
 ### Information-based complexity and tractability
 
@@ -11637,7 +11635,7 @@ approximation in section 6.
   three equivalent conditions. Pitfall: $\lambda_{d,n+1}$ is $1$-based here and `singularValue` is
   $0$-based; tail sums must be `tsum` under summability. Depends on 24.3. Statable at the pins.
   NASC:
-  `NASC.polynomial_tractability_iff_summable_tail` (`NASC/ModelReduction.lean`)
+  `NASC.polynomial_tractability_iff_summable_tail` (`NASC/ModelReduction/Complexity.lean`)
   proves the equivalence in (i) for a family of nonnegative antitone sequences. The explicit bound
   in (i) and the claims in (ii)–(iv) have no NASC statement.
 
@@ -11711,7 +11709,7 @@ approximation in section 6.
   infimum of suprema; for nonempty compact $K$ the suprema are finite and the infimum is over a
   nonempty set bounded below by $0$, which should be lemmas beside a real `sInf`/`sSup` definition.
   Statable at the pins. NASC: `NASC.kolmogorovWidth` and `NASC.weak_greedy_error_two_mul_le`
-  (`NASC/ModelReduction.lean`), sorry; only the $\sigma_{2n}$ case of (i).
+  (`NASC/ModelReduction/GreedyApproximation.lean`), sorry; only the $\sigma_{2n}$ case of (i).
 
 * **24.7. Holomorphy and sparse polynomial approximation of parametric
   solutions.** Let $D\subset\mathbb R^m$ be a bounded Lipschitz domain,
@@ -11754,7 +11752,7 @@ approximation in section 6.
   of the Taylor coefficients; (iv) unconditional convergence and the best $n$-term bound. Pitfall:
   $\ell^p$ with $p<1$ is not normed, so use summability of $\|t_\nu\|^p$ rather than `lp`. Statable
   at the pins in the abstract form. NASC: `NASC.exists_analyticOnNhd_parametric_inverse`
-  (`NASC/ModelReduction.lean`) gives Neumann-series holomorphy for one affine operator family,
+  (`NASC/ModelReduction/ReducedModels.lean`) gives Neumann-series holomorphy for one affine operator family,
   an ingredient of (i)–(ii). (iii) and (iv) have no NASC statement.
 
 ### Projection-based model reduction
@@ -11788,7 +11786,7 @@ approximation in section 6.
   $0$ and vanishes beyond the rank, so the tail is a sum over $N\le i<\min(N_h,n_s)$; the weighted
   case reduces to the Euclidean one through any factorization $X_h=R^\top R$, which avoids a matrix
   square root. Statable at the pins. NASC: `NASC.isLeast_pod_snapshot_error_sq`
-  (`NASC/ModelReduction.lean`) proves (ii) and (iii) for $X_h=I$.
+  (`NASC/ModelReduction/ReducedModels.lean`) proves (ii) and (iii) for $X_h=I$.
 
 * **24.9. Residual-based a posteriori error bound.** Let $V_h$ be a
   finite-dimensional Hilbert space and, for a parameter $\mu$, let
@@ -11825,7 +11823,7 @@ approximation in section 6.
   and inf-sup constants are a supremum and an infimum of ratios; state them as hypotheses
   $\|A\|\le\gamma$ and $\beta\|v\|\le\|Av\|$ to avoid a real `sSup` over an unbounded set. Statable
   and provable at the pins. NASC: `NASC.residual_dualNorm_error_bounds`
-  (`NASC/ModelReduction.lean`), proved; it gives (i) with the residual as $Au_h-Au_N$; (ii) is a
+  (`NASC/ModelReduction/ReducedModels.lean`), proved; it gives (i) with the residual as $Au_h-Au_N$; (ii) is a
   one-line consequence not stated.
 
 * **24.10. Empirical interpolation.** Let $X_M\subset C(\bar\Omega)$ have a
@@ -11855,7 +11853,7 @@ approximation in section 6.
   constant is the operator norm of interpolation on $C(\bar\Omega)$, which avoids a real `sSup`; the
   greedy step needs a nonzero residual, so the procedure stops at the dimension of the snapshot
   span. Statable at the pins. NASC: `NASC.exists_empiricalInterpolator`
-  (`NASC/ModelReduction.lean`) proves the operator-norm bound with reproduction in (iii).
+  (`NASC/ModelReduction/ReducedModels.lean`) proves the operator-norm bound with reproduction in (iii).
   (i) and (iv) have no NASC statement.
 
 * **24.11. Balanced truncation.** Let $A\in\mathbb R^{n\times n}$ have all
@@ -11889,7 +11887,7 @@ approximation in section 6.
   so $(sI-A)^{-1}$ is meaningful on the imaginary axis only through stability; state (iii) pointwise
   in $\omega$ to avoid a real `iSup`; the default matrix norm is not the operator norm. Statable at
   the pins. NASC: `NASC.stateSpaceTransfer` and `NASC.balancedTruncation_stable_transfer_error`
-  (`NASC/ModelReduction.lean`), sorry; (ii) and (iii) for a realization that is already balanced;
+  (`NASC/ModelReduction/ReducedModels.lean`), sorry; (ii) and (iii) for a realization that is already balanced;
   the balancing construction and (i) are missing.
 
 * **24.12. Rational interpolation by projection.** Let
@@ -11922,7 +11920,7 @@ approximation in section 6.
   left tangential interpolation; (iii) Hermite interpolation in $s$ and matching of parameter
   gradients. Pitfall: the projection uses $W^\top$, not the conjugate transpose, and both pencils
   must be invertible as hypotheses because `Matrix.inv` is $0$ otherwise. Statable and provable at
-  the pins. NASC: `NASC.projection_transfer_right_interpolation` (`NASC/ModelReduction.lean`, over
+  the pins. NASC: `NASC.projection_transfer_right_interpolation` (`NASC/ModelReduction/ReducedModels.lean`, over
   any field), proved; (i) at one point with the pencil fixed; (ii) and (iii) are missing.
 
 ### Gaussian measures and random fields
@@ -11973,8 +11971,8 @@ approximation in section 6.
   must be applied to the image under $x\mapsto x-m$; the density formula needs the $L^2$ limit as an
   element of `MeasureTheory.Lp`. Statable at the pins. The StochasticCalculus roadmap, §8.1, owns
   the Cameron–Martin space of a Gaussian measure on a Banach space. NASC:
-  `NASC.IsGaussian.covariance_trace_eq` (`NASC/GaussianApproximation.lean`) proves (i).
-  `NASC.existsUnique_gaussian_of_summable_spectrum` (`NASC/GaussianApproximation.lean`) proves (ii)
+  `NASC.IsGaussian.covariance_trace_eq` (`NASC/GaussianApproximation/CovarianceAndGalerkin.lean`) proves (i).
+  `NASC.existsUnique_gaussian_of_summable_spectrum` (`NASC/GaussianApproximation/CovarianceAndGalerkin.lean`) proves (ii)
   for a diagonal covariance. `NASC.IsGaussian.shift_equivalent_iff_squareRoot_range` states (v) with
   the singular alternative and is admitted. (iv) and (vi) have no NASC statement.
 
@@ -12013,7 +12011,7 @@ approximation in section 6.
   continuous $c$ on compact $D$ on which Lebesgue measure has full support (without it,
   $D=[0,1]\cup\{2\}$ and $c=\mathbf 1_{x=y=2}$ give the zero operator and $c(2,2)=1$). Pitfall:
   $\xi_j$ divides by $\sqrt{\nu_j}$, so it is defined only for $\nu_j>0$. Statable at the pins.
-  NASC: `NASC.karhunenLoeve_projection_error_sq` (`NASC/GaussianApproximation.lean`); (iv)
+  NASC: `NASC.karhunenLoeve_projection_error_sq` (`NASC/GaussianApproximation/CovarianceAndGalerkin.lean`); (iv)
   for a Hilbert-space-valued field and any finite set of modes; (i)–(iii) and (v) are missing.
 
 * **24.16. Stochastic Galerkin method.** Let $(\Theta,\mathcal F,P)$ be a
@@ -12048,7 +12046,7 @@ approximation in section 6.
   approximation in the energy norm for symmetric forms. Pitfall: the Bochner integral of a
   non-integrable function is $0$, so integrability of $\theta\mapsto A(\theta)(X,Y)$ must be proved
   from the bounds before $\alpha$ is used. Statable and provable at the pins. NASC:
-  `NASC.existsUnique_stochasticGalerkin` (`NASC/GaussianApproximation.lean`) proves (ii).
+  `NASC.existsUnique_stochasticGalerkin` (`NASC/GaussianApproximation/CovarianceAndGalerkin.lean`) proves (ii).
 
 ### Neural network approximation
 
@@ -12088,6 +12086,6 @@ approximation in section 6.
   bounded or taken in `ℝ≥0∞`; the Lipschitz ball uses the sum of sup norm and Lipschitz constant;
   (ii) needs a bound on the number of linear pieces, which no library has. Statable at the pins for
   (i) and (ii); (iii) waits for Besov spaces. NASC: `NASC.reluScalarSpec`, `NASC.reluScalarEval` and
-  `NASC.exists_reluScalarEval_error_le` (`NASC/NeuralApproximation.lean`), sorry; only (i), in the
+  `NASC.exists_reluScalarEval_error_le` (`NASC/NeuralApproximation/ReLU.lean`), sorry; only (i), in the
   sup–inf form (error at most $6/n^2+\varepsilon$ for every $\varepsilon>0$, attainment not
   asserted).

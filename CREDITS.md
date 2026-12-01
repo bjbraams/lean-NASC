@@ -64,6 +64,17 @@ The statements follow the [mathematical synopsis](SYNOPSIS.md) and
   formula for a partial isometry. The Fredholm alternative for the
   dual pair uses TauCeti's index-zero theorem for a compact perturbation of the
   identity.
+- The sharp linear-system perturbation limit uses the norming direction and backward error
+  from Higham, *Accuracy and Stability of Numerical Algorithms*, 1st ed., Theorems 7.1–7.2
+  (pp. 132–133). Mathlib supplies compactness of the unit sphere and the operator-norm
+  supremum formula.
+- The Newton–Kantorovich proof follows Ciarlet, *Linear and Nonlinear Functional Analysis
+  with Applications*, Theorem 7.7-3 (pp. 485–492). Mathlib supplies the Cauchy limit and
+  the bound by the integral of a derivative norm. The critical case uses continuity on
+  the closed ball together with derivative estimates along open segments.
+- The primal–dual gap proof follows Chambolle and Pock, *An Introduction to Continuous
+  Optimization for Imaging*, Theorem 5.1 (pp. 213–214) and §C.1 (pp. 297–298).
+  Mathlib supplies finite Jensen's inequality for the average of the iterates.
 - TauCeti's supporting-plane inequality for a differentiable convex function
   gives the lower bound used in the gradient descent proof.
 - TauCeti provides the weak Sobolev spaces, bounded boundary trace,

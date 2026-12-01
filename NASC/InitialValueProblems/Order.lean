@@ -1,6 +1,6 @@
 module
 
-public import NASC.InitialValueProblems
+public import NASC.InitialValueProblems.OneStep
 
 import Mathlib.Algebra.BigOperators.Field
 import Mathlib.Algebra.Module.BigOperators

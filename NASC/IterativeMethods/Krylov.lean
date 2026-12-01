@@ -1,6 +1,9 @@
 module
 
-public import NASC.IterativeMethods
+public import NASC.IterativeMethods.Stationary
+public import NASC.IterativeMethods.SteinRosenberg
+public import NASC.IterativeMethods.Chebyshev
+public import NASC.IterativeMethods.EnergyNorm
 
 import Mathlib.Analysis.InnerProductSpace.Spectrum
 import Mathlib.Analysis.Matrix.Order

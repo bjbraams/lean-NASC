@@ -1,6 +1,6 @@
 module
 
-public import NASC.ConservationLaws
+public import NASC.ConservationLaws.Basic
 
 import Mathlib.Analysis.Calculus.ContDiff.Deriv
 import Mathlib.Analysis.Calculus.Deriv.Prod

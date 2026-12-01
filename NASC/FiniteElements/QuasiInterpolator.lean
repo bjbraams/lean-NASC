@@ -1,6 +1,6 @@
 module
 
-public import NASC.FiniteElements
+public import NASC.FiniteElements.SobolevAndPolynomialSpaces
 
 import TauCeti.Analysis.Sobolev.W1p.Interval.AbsolutelyContinuous
 import Mathlib.MeasureTheory.Integral.IntervalIntegral.FundThmCalculus
